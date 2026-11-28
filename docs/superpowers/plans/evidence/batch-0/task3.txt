@@ -1,0 +1,45 @@
+Task 3 TDD evidence
+Environment: JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home; HOME/TMPDIR/ANDROID_HOME/ANDROID_USER_HOME/ANDROID_AVD_HOME/GRADLE_USER_HOME set to the worktree .tooling directories. Existing emulator-5554 used, not started or stopped.
+
+RED (2026-11-29):
+Command: bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.data.LegacyMemoMigratorTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+Actual exit code: 1.
+Expected compiler error (after fallback from the sandbox-blocked Kotlin daemon):
+app/src/androidTest/java/com/example/qqaihelper/data/LegacyMemoMigratorTest.kt:72:22: error: unresolved reference 'LegacyMemoMigrator'.
+Task :app:compileDebugAndroidTestKotlin FAILED. BUILD FAILED in 3s.
+Full RED output: .tooling/task3-red.log (ignored local evidence).
+This is the intentional missing-production-class RED, before any migrator implementation.
+
+GREEN and subsequent behavior evidence:
+
+Initial GREEN, same class-filter command, log .tooling/task3-green-initial.log:
+- exit 0; BUILD SUCCESSFUL in 16s; real Android test migratesAllFieldsAndRenamesSource passed on emulator-5554 / Android 15.
+
+Additional RED/GREEN evidence (all use the exact class-filter command above):
+- .tooling/task3-red-rollback.log: exit 1; no parameter named beforeInsert. Added explicit internal test-only insert failure hook, default no-op.
+- .tooling/task3-red-duplicates.log: Android XML expected one item from identical external/private content but was 2. Added SHA-256 content deduplication while preserving every distinct source via .bak.
+- .tooling/task3-red-rename-concurrent.log: exit 1; no parameter named rename. Added internal test-only rename failure injection, default real atomic move.
+- .tooling/task3-red-preservation.log: 9 tests, 1 failure. existingBackupIsNeverOverwritten expected <existing user backup> but was replaced by source text. This led to explicit pre-existing backup protection.
+- A hard-link CREATE_NEW reservation was attempted to avoid target replacement; real device rejected it with AccessDeniedException (8/9 failures, .tooling/task3-green-preservation.log). It was completely removed. Production now checks existing backup content, uses Files.move with ATOMIC_MOVE, never uses delete on a user source/backup, and throws FileAlreadyExistsException for a different existing backup before DB creation.
+- Identical source/.bak content is never imported again and both user files remain; result count=0 and existing backup path is returned. Identical external/private candidate content imports once and each distinct source gets a .bak. Conflicting .bak content fails explicitly before DB creation.
+- .tooling/task3-red-cleanup-actual.log: second-source failure left no DB path, so the extra read-only reopen could not inspect it (SQLiteCantOpenDatabaseException). The final multi-source test checks the required retry contract directly: sources preserved, no .bak, newly-created DB absent, retry imports exactly two items. Per-source transactions are retained. No committed unrelated/user DB is ever deleted because migration only runs when the DB path did not exist.
+
+Final class GREEN:
+Command: bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.data.LegacyMemoMigratorTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- exit 0; BUILD SUCCESSFUL in 15s; log .tooling/task3-green-final-class.log.
+- XML: 9 tests, 0 failures, 0 errors, 0 skipped. Covers two full records and every field, UTC fixed-width ISO strings (not epoch), rollback+retry, existing backup idempotence, later-source failure, empty/missing sources, external/private duplicate content, rename failure preserving committed DB/source and preventing repeated import, different-backup no-overwrite, and concurrent invocation importing once.
+- Device: existing emulator-5554, Android 15 / API 35; emulator was neither started nor stopped.
+
+Final full regression:
+Command: bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- exit 0; BUILD SUCCESSFUL in 16s; full log .tooling/task3-full-verification.log.
+- JVM XML totals: 60 tests, 0 failures/errors/skips (AiReplyParser 16, MemoParser 22, MessageFilter 13, ScheduleWindow 8, ExampleUnitTest 1).
+- Connected XML totals: 16 tests, 0 failures/errors/skips (LegacyMemoMigratorTest 9, ScheduleDbHelperTest 6, ExampleInstrumentedTest 1).
+- APK: app/build/outputs/apk/debug/app-debug.apk. Lint reports: app/build/reports/lint-results-debug.html and .sarif.
+
+Review notes:
+- StorageHelper adds only getLegacyMemoCandidates: read-only external/private File paths, no database dependency and no write/copy side effects. Dependency direction is migrator -> StorageHelper only.
+- Legacy local time is interpreted in the device zone and written as UTC ISO; due is exactly fixed now+180 days converted to UTC ISO. Raw blocks, multiline key info/suggestion/content are preserved; old time is never used as explicit due.
+- Every source is parsed before DB creation. Each source inserts in one transaction; failure closes and deletes only the newly-created DB for retry. Rename occurs only after all source commits; failure leaves committed data and source and future calls do not import again.
+- Test adapters use temporary app-cache files; production defaults use real StorageHelper candidates and platform atomic rename. Production beforeInsert/rename hooks are internal, default real/no-op behavior, only used by instrumented tests for explicit failure injection.
+- Genuine boundary: @Synchronized guarantees concurrent idempotence for the same migrator instance, as tested. Separate migrator instances/processes are not covered by a cross-process file lock. Existing-backup protection checks content and the atomic move; a malicious external process changing files mid-migration is outside this task's guarantee.
