@@ -1,0 +1,205 @@
+package com.example.qqaihelper.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.DatabaseUtils
+import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ScheduleDbHelperTest {
+    private lateinit var context: Context
+    private lateinit var helper: ScheduleDbHelper
+    private lateinit var db: SQLiteDatabase
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        helper = ScheduleDbHelper(context)
+        db = helper.writableDatabase
+    }
+
+    @After
+    fun tearDown() {
+        helper.close()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @Test
+    fun schemaCreatesConstraintsViewsAndIndexes() {
+        val expected = mapOf(
+            "event" to "table",
+            "item" to "table",
+            "audit_log" to "table",
+            "draft" to "table",
+            "profile" to "table",
+            "capture_rule" to "table",
+            "tool" to "table",
+            "change_transaction" to "table",
+            "change_operation" to "table",
+            "rule_stat" to "table",
+            "reminder" to "table",
+            "v_joined_item" to "view",
+            "v_event_summary" to "view",
+            "idx_item_event" to "index",
+            "idx_item_type_next" to "index",
+            "idx_item_due" to "index",
+            "idx_item_done" to "index",
+            "idx_item_alive" to "index",
+            "idx_item_ai_created" to "index",
+            "idx_event_status" to "index"
+        )
+        val actual = mutableMapOf<String, String>()
+        db.rawQuery(
+            "SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                actual[cursor.getString(0)] = cursor.getString(1)
+            }
+        }
+
+        expected.forEach { (name, type) ->
+            assertEquals("Missing or wrong sqlite_master entry for $name", type, actual[name])
+        }
+    }
+
+    @Test
+    fun invalidItemTypeAndNullDueViolateConstraints() {
+        expectConstraintViolation {
+            db.insertOrThrow(
+                "item",
+                null,
+                itemValues(type = "invalid", due = "2027-01-15T06:08:00.000Z")
+            )
+        }
+        expectConstraintViolation {
+            db.insertOrThrow(
+                "item",
+                null,
+                itemValues(type = "task", due = null)
+            )
+        }
+    }
+
+    @Test
+    fun foreignKeysAreEnabledAndDeletingEventClearsItemEventId() {
+        assertEquals("1", DatabaseUtils.stringForQuery(db, "PRAGMA foreign_keys", null))
+
+        val eventId = insertEvent("Conference")
+        val itemId = db.insertOrThrow(
+            "item",
+            null,
+            itemValues(type = "schedule", due = "2027-01-15T06:08:00.000Z").apply {
+                put("event_id", eventId)
+            }
+        )
+        db.delete("event", "id=?", arrayOf(eventId.toString()))
+
+        db.rawQuery("SELECT event_id FROM item WHERE id=?", arrayOf(itemId.toString())).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertTrue(cursor.isNull(0))
+            assertNull(cursor.getString(0))
+        }
+    }
+
+    @Test
+    fun eventSummaryCountsItemTypesAndDoneAndOpenTasks() {
+        val eventId = insertEvent("Applications")
+        insertItem(eventId, "schedule", done = 0, title = "Interview")
+        insertItem(eventId, "task", done = 0, title = "Prepare")
+        insertItem(eventId, "task", done = 1, title = "Apply")
+        insertItem(eventId, "memo", done = 0, title = "Notes")
+        insertItem(
+            eventId,
+            "task",
+            done = 1,
+            title = "Deleted",
+            deletedAt = "2027-01-15T06:08:00.000Z"
+        )
+
+        db.rawQuery(
+            """SELECT item_count, schedule_count, task_count, task_done, task_open
+               FROM v_event_summary WHERE id=?""",
+            arrayOf(eventId.toString())
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(4L, cursor.getLong(0))
+            assertEquals(1L, cursor.getLong(1))
+            assertEquals(2L, cursor.getLong(2))
+            assertEquals(1L, cursor.getLong(3))
+            assertEquals(1L, cursor.getLong(4))
+        }
+    }
+
+    @Test
+    fun unknownUpgradeFailsWithoutDroppingSchema() {
+        try {
+            helper.onUpgrade(db, 1, 2)
+            fail("Unknown database upgrade must fail")
+        } catch (_: IllegalArgumentException) {
+            // Expected: destructive fallback is never permitted.
+        }
+        assertEquals(
+            1L,
+            DatabaseUtils.longForQuery(
+                db,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='item'",
+                null
+            )
+        )
+    }
+
+    private fun insertEvent(title: String): Long = db.insertOrThrow(
+        "event",
+        null,
+        ContentValues().apply {
+            put("title", title)
+            put("created_at", "2027-01-15T06:08:00.000Z")
+        }
+    )
+
+    private fun insertItem(
+        eventId: Long,
+        type: String,
+        done: Int,
+        title: String,
+        deletedAt: String? = null
+    ): Long = db.insertOrThrow(
+        "item",
+        null,
+        itemValues(type, "2027-01-15T06:08:00.000Z").apply {
+            put("event_id", eventId)
+            put("title", title)
+            put("done", done)
+            if (deletedAt != null) put("deleted_at", deletedAt)
+        }
+    )
+
+    private fun itemValues(type: String, due: String?): ContentValues = ContentValues().apply {
+        put("type", type)
+        put("title", "Test item")
+        if (due == null) putNull("due") else put("due", due)
+        put("created_at", "2027-01-15T06:08:00.000Z")
+    }
+
+    private fun expectConstraintViolation(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected SQLiteConstraintException")
+        } catch (_: SQLiteConstraintException) {
+            // Expected constraint violation.
+        }
+    }
+}
