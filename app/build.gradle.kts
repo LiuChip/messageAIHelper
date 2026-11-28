@@ -75,6 +75,10 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -89,6 +93,8 @@ dependencies {
     // 本地模型插件（MNN 推理 + 模型资源 + 本地 OpenAI 兼容服务）
     implementation(project(":localllm"))
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
 }
