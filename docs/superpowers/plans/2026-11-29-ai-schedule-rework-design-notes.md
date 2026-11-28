@@ -77,7 +77,7 @@ Agent 每轮 60 秒；连续 3 轮无工具调用则取消并回滚，不使用�
 DB=`schedule.db`，v1 包含 `event/item/audit_log/draft/profile/capture_rule/tool/change_transaction/change_operation/reminder`；所有列表查询使用索引和明确排序。`v_joined_item` 只做连接；有效判定只存在于 `ItemRepository.EffectiveSql`，Python 通过只读桥调用同一查询结果，不复制条件。
 
 `event`: id,title,category,status,start_at,end_at,merged_from,created_at,updated_at。
-`item`: id,event_id,type,title,due,due_inferred,due_raw,next_occurrence,rrule,done,content,source_items,merged_into,deleted_at,source_app,source_sender,importance,ai_created,created_at,updated_at,calendar_event_id。
+`item`: id,event_id,type,title,due,due_inferred,due_raw,next_occurrence,rrule,done,content,source_items,merged_into,deleted_at,source_app,source_sender,importance,ai_created,created_at,updated_at。
 
 以上 `event` 的 `start_at/end_at/created_at/updated_at` 与 `item` 的 `due/next_occurrence/deleted_at/created_at/updated_at` 均为 SQLite `TEXT`，存规范化 ISO-8601 UTC 字符串；`due` 为 `TEXT NOT NULL`，其余可空时间列允许 `NULL`。有效集按同一格式的 ISO 字符串做字典序比较，不转换为 epoch 存库。
 
