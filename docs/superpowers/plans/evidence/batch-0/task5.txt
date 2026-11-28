@@ -1,0 +1,35 @@
+Task 5 TDD evidence — recurrence advancement and automatic event archiving
+
+Environment: same isolated toolchain as tasks 1-4 (Temurin 17, worktree .tooling SDK/Gradle, emulator-5554 Android 15 / API 35, in-process Kotlin compiler).
+
+RED #1 (JVM, RecurrenceCalculator):
+- Wrote app/src/test/java/com/example/qqaihelper/data/RecurrenceCalculatorTest.kt first (10 tests).
+- Command: bash ./gradlew :app:testDebugUnitTest --tests "com.example.qqaihelper.data.RecurrenceCalculatorTest" --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- Exit 1 with expected `unresolved reference 'RecurrenceCalculator'` (log .tooling/task5-red.log).
+
+GREEN #1: implemented data/RecurrenceCalculator.kt — bounded grammar only (FREQ=DAILY / FREQ=WEEKLY;BYDAY=...; optional INTERVAL>=1; optional UNTIL=<normalized ISO-8601 UTC>, inclusive). Pure JVM object; next(after,firstDue,rule,zone):Long? works in epoch millis but advances via LocalDate.plusDays/plusWeeks + LocalTime through the injected ZoneId, so DST keeps local wall-clock time. Invalid rules throw IllegalArgumentException (caller preserves original data). One compile fix during GREEN: nullable smart-cast on `best` (log .tooling/task5-green-calc.log). Final: 10 tests, 0 failures.
+- Test fix during RED authoring: the DST case initially asserted a wrong 25h pair (Nov 1→Nov 2 are both EST); corrected to assert the real contract — next occurrence keeps 08:00 local across the fall-back, and Oct 31→Nov 1 local 08:00 instants are 25h apart.
+
+RED #2 (instrumented, MaintenanceRepository):
+- Wrote app/src/androidTest/java/com/example/qqaihelper/data/MaintenanceRepositoryTest.kt first (5 tests).
+- Command: bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.data.MaintenanceRepositoryTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- Exit 1 with expected `unresolved reference 'MaintenanceRepository'` / `'maintain'` (log .tooling/task5-red-maint.log).
+
+GREEN #2: implemented data/MaintenanceRepository(helper, zone).maintain(now:Long):Int in a single transaction:
+1. advanceRepeatingOccurrences: candidates = rrule NOT NULL AND next_occurrence < nowIso AND alive (not deleted/merged/done); next computed via RecurrenceCalculator.next(now, due, rrule, zone); invalid rule or corrupt timestamps → row left untouched, pass continues; `due` never rewritten; updated_at stamped.
+2. archiveInvalidEvents: DESIGN.md:1293-1300 SQL — active events WITH children but no effective child → archived; empty events untouched (design-notes:105).
+3. reviveEventsWithEffectiveChildren: DESIGN.md:1302-1305 — archived events with a new effective child → active (keeps "archived ⟺ no effective children" invariant after recurrence advancement).
+Return value = rows advanced + archive flips + revive flips (via SELECT changes()).
+Self-caught defect before running: an unjustified `merged_from IS NULL` guard in the revive SQL (merged_from is merge-history, unrelated to archiving) — removed; documented the known manual-archive revival limitation (Task 4 quality review finding #4, needs an `archived_by_user` schema decision later).
+Final class run: exit 0, BUILD SUCCESSFUL, MaintenanceRepositoryTest 5 tests 0 failures (log .tooling/task5-green-maint.log).
+
+Tests covered: weekly class advances past now with due preserved; non-repeating/future rows untouched; expired-child event archived then revived by new effective child; invalid rrule (FREQ=HOURLY) row preserved while valid sibling advances; already-future next_occurrence idempotent across two passes.
+
+Full regression:
+- bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- Exit 0, BUILD SUCCESSFUL (log .tooling/task5-full.log).
+- JVM: 70 tests, 0 failures/errors (prior 60 + RecurrenceCalculatorTest 10).
+- Connected aggregate: tests=33, failures=0, errors=0 (ItemRepositoryTest 11, LegacyMemoMigratorTest 10, ScheduleDbHelperTest 6, MaintenanceRepositoryTest 5, ExampleInstrumentedTest 1).
+- Task 4 regression (ItemRepositoryTest) still green.
+
+Deferred/known: manual-archive durability (no archived_by_user flag yet) — recorded in code KDoc and task4.txt finding #4; WorkManager scheduling of maintain() is Task 6.
