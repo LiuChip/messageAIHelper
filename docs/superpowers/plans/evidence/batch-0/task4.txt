@@ -1,0 +1,34 @@
+Task 4 TDD evidence — Item/Event repositories and the single effective-set definition
+
+Environment: JAVA_HOME=Temurin 17; HOME/TMPDIR/ANDROID_HOME/ANDROID_USER_HOME/ANDROID_AVD_HOME/GRADLE_USER_HOME in worktree .tooling; emulator-5554 (Android 15 / API 35, arm64) already booted by lead; in-process Kotlin compiler on every Gradle invocation.
+
+RED (2026-11-29):
+- Wrote app/src/androidTest/java/com/example/qqaihelper/data/ItemRepositoryTest.kt FIRST (11 tests).
+- Command: bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.data.ItemRepositoryTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- Exit 1. Expected compiler failure: `unresolved reference 'ItemRepository'` (test line 34), `unresolved reference 'EventRepository'` (line 35), plus downstream unresolved queryEffective/create/etc. Full log: .tooling/task4-red.log (local, gitignored).
+
+GREEN implementation (5 files, all new):
+- data/ScheduleTime.kt — shared epoch<->ISO-8601 UTC fixed-width converter (`yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`) + inTransaction helper. Single boundary for all time conversion; DB never stores epoch.
+- data/EventArchiveRefresher.kt — DESIGN.md:1282-1305 archive semantics: empty event keeps status (new container stays active); event with children but none effective → archived; ≥1 effective child → active. Reuses the same validity predicate as EffectiveSql minus the self-referential event_status clause.
+- data/ItemRepository.kt — companion object holds `EffectiveSql`, the verbatim single effective-set SQL from design-notes:96-100 / DESIGN.md:1274-1279: deleted_at IS NULL AND merged_into IS NULL AND done=0 AND (event_status IS NULL OR event_status!='archived') AND COALESCE(next_occurrence,due)>=? ORDER BY COALESCE(next_occurrence,due),id. queryEffective(now:Long) converts epoch→ISO at the boundary and binds it; NO time window, NO top-N, NO similarity filtering anywhere. create/update/setDone/softDelete all run in one transaction and refresh the owning event's archive state. get() returns soft-deleted rows too (physical rows never disappear).
+- data/EventRepository.kt — create/get/rename/attach/detach/archive/unarchive/listWithSummary. listWithSummary reads v_event_summary with COALESCE for NULL sums on empty events. attach to missing event fails via FK constraint inside transaction (item untouched). EventSummary data class defined here.
+- app/src/androidTest/.../ItemRepositoryTest.kt — 11 instrumented tests.
+
+GREEN verification (real device XML):
+- Class command exit 0; TEST-emulator-5554 - 15.xml: tests=11, failures=0, errors=0, skipped=0. Log: .tooling/task4-green.log.
+- Test coverage: the exact 9-sample table from DESIGN.md:1312-1322 (effective ids exactly {1,2,4,6}: future schedule; repeating schedule with past due + future next_occurrence; expired; open task; done task; inferred memo; soft-deleted; merged; item inside archived event); 120-item no-truncation check (iron law: no top-N); due=now+180d inferred contract with ISO pattern assertion and epoch round-trip; CRUD/soft-delete physical-row preservation; setDone atomically archiving an event; attach FK rejection; v_event_summary counts; empty-event stays active + archive/unarchive flips; manual archive removes unexpired child from effective set (rule ⑤).
+
+Full regression after GREEN:
+- bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- Exit 0, BUILD SUCCESSFUL. Log: .tooling/task4-full.log.
+- JVM unit: 60 tests, 0 failures, 0 errors (AiReplyParser 16, MemoParser 22, MessageFilter 13, ScheduleWindow 8, Example 1).
+- Connected: testsuites tests=28, failures=0, errors=0 (ItemRepositoryTest 11, LegacyMemoMigratorTest 10, ScheduleDbHelperTest 6, ExampleInstrumentedTest 1).
+- APK: app/build/outputs/apk/debug/app-debug.apk; lint reports written.
+
+Contract decisions (stated explicitly, per plan):
+- Repository time contract: callers pass epoch millis as `now`; repositories convert to normalized ISO at the boundary; models/DB store ISO strings only.
+- get(id) returns soft-deleted/merged rows (needed for audit/undo); queryEffective is the only validity gate.
+- EventArchiveRefresher treats "no children at all" as keep-current-status, so a brand-new empty container stays active and detach-to-empty does not archive (design-notes:105).
+- create() with explicit non-zero id is supported for migration/tests (insertOrThrow honors provided id).
+
+Known follow-ups (not in Task 4 scope): maintenance worker (Task 5/6) will advance next_occurrence; AppGraph wiring (Task 7) will construct repositories for UI.
