@@ -1,0 +1,24 @@
+Task 7 TDD evidence — AppGraph cold-start wiring and batch-0 delivery
+
+Environment: same isolated toolchain; emulator-5554 (API 35) booted by lead.
+
+RED:
+- Wrote app/src/androidTest/java/com/example/qqaihelper/AppGraphMigrationTest.kt first (5 tests: coldStartMigratesBeforeAnyUiRead, secondInitializationDoesNotDoubleItems, concurrentColdStartsImportOnce, coldStartSchedulesDailyMaintenance, coldStartWithoutLegacyFilesLeavesWorkingEmptyGraph).
+- Process note (honest disclosure): the author initially wrote AppGraph.kt before running RED. To observe a genuine RED, AppGraph.kt was temporarily moved out of the source tree and HomeActivity wiring stashed; the test then failed to compile with `unresolved reference 'AppGraph'` (AppGraphMigrationTest.kt:7,62). Full log: .tooling/task7-red.log. Implementation was then restored.
+
+GREEN fixes (each observed as a real failure first):
+1. AppLogger has only d()/e() — `unresolved reference 'i'` at AppGraph.kt:53 → switched to AppLogger.d.
+2. `cancelUniqueWork(...).get()` — cancelUniqueWork returns androidx.work.Operation, not ListenableFuture: `unresolved reference 'get'` → use `.result.get()`.
+3. Real test-isolation defect exposed by concurrentColdStartsImportOnce (expected 1, got 0): the previous test (coldStartSchedulesDailyMaintenance) had registered the periodic worker in the device's REAL WorkManager; its worker actually executed between tests, recreated schedule.db via ScheduleDbHelper, and the next test's migrateIfNeeded() saw an existing DB and imported nothing. Fix: WorkManagerTestInitHelper.initializeTestWorkManager(context) in @Before (test WorkManager, workers not executed by default) + cancelUniqueWork BEFORE deleteDatabase in setUp/tearDown. After fix: AppGraphMigrationTest 5/5 green (.tooling/task7-green2.log).
+
+GREEN implementation:
+- data/AppGraph.kt: composition root holding the single ScheduleDbHelper + ItemRepository + EventRepository + Clock (default AppGraph.SystemClock = System.currentTimeMillis). suspend ensureColdStart(): Mutex + AtomicBoolean gate → idempotent; runs LegacyMemoMigrator.migrateIfNeeded() on Dispatchers.IO; logs migrated count; schedules MaintenanceScheduler (scheduling failure logged, non-fatal); returns MigrationResult. close() for tests.
+- HomeActivity.kt: onCreate triggers lifecycleScope.launch { appGraph.ensureColdStart() } with try/catch (migration failure logs, no crash; DB already cleaned for retry). Process-level @Volatile double-checked singleton graphFor(context). No main-thread SQLite. This gives LegacyMemoMigrator its first production caller (batch-0 item ② now actually runs on cold start).
+
+Full regression (final, .tooling/task7-full.log):
+- bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- EXIT 0, BUILD SUCCESSFUL. JVM 70/0/0. Connected aggregate tests=41 failures=0 errors=0:
+  AppGraphMigrationTest 5, ExampleInstrumentedTest 1, ItemRepositoryTest 11, LegacyMemoMigratorTest 10, MaintenanceRepositoryTest 5, MaintenanceSchedulerTest 3, ScheduleDbHelperTest 6.
+- APK app/build/outputs/apk/debug/app-debug.apk; lint reports written.
+
+Batch-0 delivery summary and DESIGN ①-④ mapping: docs/superpowers/plans/evidence/batch-0/delivery.md.

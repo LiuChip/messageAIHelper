@@ -99,4 +99,7 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation("androidx.work:work-testing:2.10.1")
+    // WorkManager 的 ListenableFuture 在设备上由 concurrent-futures 提供；
+    // instrumented 测试直接调用 .get() 需要该类在测试编译类路径上。
+    androidTestImplementation("androidx.concurrent:concurrent-futures:1.1.0")
 }
