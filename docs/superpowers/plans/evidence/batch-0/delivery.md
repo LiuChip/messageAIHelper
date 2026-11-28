@@ -50,3 +50,18 @@ bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:con
 3. 「注入 N 条」日志属于 AnalysisCoordinator（任务 10，批 1）。
 4. 本批在 API 35 模拟器验证；minSdk 26 真机验证在批 1 任务 8 起补充（模拟器矩阵）。
 5. MaintenanceRepository 的归档/复活 SQL 按 DESIGN:1293-1305 原文内联（与 ValidityWhere 语义一致）；若未来谓词扩展需同步三处，已在质量审查记录为整合项。
+
+## 批 0 质量审查结论（APPROVED，无 Critical/Important）
+
+双审查通过：规格复审 ✅ compliant（4 项阻塞已解决，connected 41 / JVM 70 与磁盘 XML 一致）；质量审查 APPROVED。资源关闭、事务嵌套（savepoint）、锁顺序、SQL 绑定、无 epoch 时间契约、int↔bool 映射、线程模型均正确。
+
+7 条 Minor（非阻塞，登记为后续跟进，不在批 0 修）：
+1. MaintenanceRepository 归档/复活 SQL 内联了有效性谓词（与 ItemRepository.ValidityWhere 重复，3 处需同步）。跟进：改为拼接 ValidityWhere。
+2. LegacyMemoMigrator 失败路径 close() 了它不拥有的 helper（AppGraph 路径下是共享单例）。当前自愈（下次访问重建空库、coldStartDone 仍 false 会重试），影响低。跟进：AppGraph 传一次性 helper 或按所有权 gate close。
+3. MaintenanceWorker 自建 ScheduleDbHelper（第二连接）且用 System.currentTimeMillis() 而非注入 Clock（与"单一共享 helper"不变量及计划 maintain(clock.now()) 有出入）。WAL 下功能正常。跟进：加注释或改走 AppGraph/Clock 以便测试。
+4. ScheduleTime.PATTERN 生产端无调用者，且 LegacyMemoMigratorTest 重复声明了同款 ISO 正则。跟进：两处测试统一引用 ScheduleTime.PATTERN。
+5. RecurrenceCalculator.next 对极端 INTERVAL 可能抛 DateTimeException 而非约定的 IllegalArgumentException（仅 MaintenanceRepository 捕获了前者）。跟进：parse 限制 INTERVAL 上界，或调用方同等对待 DateTimeException。
+6. 迁移 backup-rename 循环在 insert try/catch 之外：极端情况下 rename 中途失败会留下已提交 DB + 部分未改名源，DB-exists 闸门阻止对账。概率极低（同目录 ATOMIC_MOVE + FileLock）。跟进：记录为已知边界。
+7. HomeActivity/MaintenanceWorker/AppGraph 错误日志只记 e.message，丢弃堆栈（AppLogger.e 支持 throwable 第二参）。跟进：传入异常对象保留堆栈。
+
+批 0 交付判定：DESIGN ①②③④ 全部落地并验证，migration 已有生产调用点（AppGraph→HomeActivity 冷启动）。可进入批 1。
