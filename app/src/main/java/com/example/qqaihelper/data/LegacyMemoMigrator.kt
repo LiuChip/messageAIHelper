@@ -6,6 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import com.example.qqaihelper.MemoParser
 import com.example.qqaihelper.StorageHelper
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -16,6 +19,8 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** Imports legacy text memos without deleting or overwriting any source or backup. */
 class LegacyMemoMigrator(
@@ -30,8 +35,13 @@ class LegacyMemoMigrator(
 ) {
     data class MigrationResult(val count: Int, val backupPaths: List<String>)
 
-    @Synchronized
-    fun migrateIfNeeded(): MigrationResult {
+    fun migrateIfNeeded(): MigrationResult = PROCESS_LOCK.withLock {
+        withFileLock {
+            migrateLocked()
+        }
+    }
+
+    private fun migrateLocked(): MigrationResult {
         if (context.getDatabasePath(ScheduleDbHelper.DATABASE_NAME).exists()) {
             return MigrationResult(0, emptyList())
         }
@@ -94,6 +104,20 @@ class LegacyMemoMigrator(
             backups += backup.absolutePath
         }
         return MigrationResult(parsed.sumOf { it.second.size }, backups)
+    }
+
+    private inline fun <T> withFileLock(block: () -> T): T {
+        val lockFile = File(context.applicationContext.filesDir, LOCK_FILE_NAME)
+        lockFile.parentFile?.mkdirs()
+        RandomAccessFile(lockFile, "rw").use { randomAccessFile ->
+            val channel: FileChannel = randomAccessFile.channel
+            channel.use {
+                val fileLock: FileLock = channel.lock()
+                fileLock.use {
+                    return block()
+                }
+            }
+        }
     }
 
     private fun String.sha256(): String = MessageDigest.getInstance("SHA-256")
@@ -164,6 +188,12 @@ class LegacyMemoMigrator(
     private fun iso(instant: Instant): String = ISO_FORMAT.format(instant)
 
     private companion object {
+        // Serializes migration across every LegacyMemoMigrator instance in this process, so two
+        // independently constructed migrators cannot both observe an absent DB and insert twice.
+        val PROCESS_LOCK = ReentrantLock()
+        // Cross-process advisory lock file (never deleted): guards separate processes from the
+        // same DB-exists/insert/rename race that PROCESS_LOCK only covers within one process.
+        const val LOCK_FILE_NAME = "legacy_memo_migration.lock"
         val INFERRED_DUE_OFFSET_MS: Long = TimeUnit.DAYS.toMillis(180)
         const val UNTITLED = "未命名备忘"
         const val BACKUP_SUFFIX = ".bak"

@@ -414,6 +414,62 @@ class LegacyMemoMigratorTest {
         assertEquals(raw, File("${source.path}.bak").readText())
     }
 
+    @Test
+    fun independentMigratorsConcurrentlyImportOnce() {
+        val raw = memo(
+            source = "QQ", sender = "独立实例", category = "日程", time = "2026-10-06 12:00:00",
+            importance = "高", summary = "跨实例只导入一次", keyInfo = "共享锁", suggestion = "独立helper",
+            content = "两个migrator同时调用"
+        )
+        val source = File(tempDir, "memo_list.txt").apply { writeText(raw) }
+        // Two independently constructed migrators with their own helpers, racing on the same
+        // source file and DB. The shared PROCESS_LOCK + file lock must let exactly one import.
+        val firstHelper = ScheduleDbHelper(context)
+        val secondHelper = ScheduleDbHelper(context)
+        val first = LegacyMemoMigrator(
+            context, firstHelper, fixedClock(), { listOf(source) }
+        )
+        val second = LegacyMemoMigrator(
+            context, secondHelper, fixedClock(), { listOf(source) }
+        )
+        val executor = Executors.newFixedThreadPool(2)
+        val ready = CountDownLatch(2)
+        val start = CountDownLatch(1)
+        val results = Collections.synchronizedList(mutableListOf<LegacyMemoMigrator.MigrationResult>())
+        val failures = Collections.synchronizedList(mutableListOf<Throwable>())
+        try {
+            listOf(first, second).forEach { migrator ->
+                executor.execute {
+                    ready.countDown()
+                    start.await()
+                    try {
+                        results += migrator.migrateIfNeeded()
+                    } catch (error: Throwable) {
+                        failures += error
+                    }
+                }
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS))
+            start.countDown()
+            executor.shutdown()
+            assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS))
+        } finally {
+            executor.shutdownNow()
+            firstHelper.close()
+            secondHelper.close()
+        }
+
+        assertEquals(emptyList<Throwable>(), failures)
+        assertEquals("Independent migrators must import the same source only once", 1, results.sumOf { it.count })
+        assertEquals(
+            "Second independent migrator must observe committed DB and return no work",
+            LegacyMemoMigrator.MigrationResult(0, emptyList()),
+            results.single { it.count == 0 }
+        )
+        assertEquals(1, countItems(helper.readableDatabase))
+        assertEquals(raw, File("${source.path}.bak").readText())
+    }
+
     private fun countItems(db: SQLiteDatabase): Int = db.rawQuery("SELECT COUNT(*) FROM item", null).use {
         it.moveToFirst()
         it.getInt(0)
