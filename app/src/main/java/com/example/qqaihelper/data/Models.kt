@@ -66,6 +66,5 @@ data class Item(
     val importance: String?,
     val aiCreated: Boolean,
     val createdAt: String,
-    val updatedAt: String?,
-    val calendarEventId: Long?
+    val updatedAt: String?
 )

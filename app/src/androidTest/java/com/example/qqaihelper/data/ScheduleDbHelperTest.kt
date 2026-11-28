@@ -76,6 +76,39 @@ class ScheduleDbHelperTest {
     }
 
     @Test
+    fun itemColumnsExactlyMatchAuthoritativeDesign() {
+        val expected = listOf(
+            "id",
+            "event_id",
+            "type",
+            "title",
+            "due",
+            "due_inferred",
+            "due_raw",
+            "next_occurrence",
+            "rrule",
+            "done",
+            "content",
+            "source_items",
+            "merged_into",
+            "deleted_at",
+            "source_app",
+            "source_sender",
+            "importance",
+            "ai_created",
+            "created_at",
+            "updated_at"
+        )
+        val actual = mutableListOf<String>()
+        db.rawQuery("PRAGMA table_info(item)", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                actual += cursor.getString(cursor.getColumnIndexOrThrow("name"))
+            }
+        }
+        assertEquals(expected, actual)
+    }
+
+    @Test
     fun invalidItemTypeAndNullDueViolateConstraints() {
         expectConstraintViolation {
             db.insertOrThrow(

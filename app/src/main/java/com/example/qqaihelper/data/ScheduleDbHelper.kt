@@ -51,8 +51,7 @@ class ScheduleDbHelper(context: Context) :
               importance      TEXT,
               ai_created      INTEGER DEFAULT 0,
               created_at      TEXT NOT NULL,
-              updated_at      TEXT,
-              calendar_event_id INTEGER
+              updated_at      TEXT
             )
             """.trimIndent()
         )
