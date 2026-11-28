@@ -30,14 +30,9 @@ internal object EventArchiveRefresher {
 
         val effective = count(
             db,
-            """
-            SELECT COUNT(*) FROM item
-            WHERE event_id = ?
-              AND deleted_at IS NULL
-              AND merged_into IS NULL
-              AND done = 0
-              AND COALESCE(next_occurrence, due) >= ?
-            """.trimIndent(),
+            // 复用 ItemRepository.ValidityWhere——全项目唯一的有效性谓词，
+            // 不在此重复定义（去掉 event_status 子句避免自引用）。
+            "SELECT COUNT(*) FROM item WHERE event_id = ? AND " + ItemRepository.ValidityWhere,
             eventId.toString(), nowIso
         )
 

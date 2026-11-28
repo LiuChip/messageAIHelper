@@ -6,9 +6,6 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -24,6 +21,10 @@ import org.junit.runner.RunWith
 /**
  * Instrumented tests for the single effective-set query (DESIGN.md:1269-1333)
  * and the Item/Event repository contracts. Runs against real Android SQLite.
+ *
+ * Time helpers reuse the production [ScheduleTime] (androidTest is a friend
+ * module and can see `internal`), so the tests can never drift from the
+ * normalized ISO-8601 UTC format the repositories actually store.
  */
 @RunWith(AndroidJUnit4::class)
 class ItemRepositoryTest {
@@ -54,18 +55,20 @@ class ItemRepositoryTest {
 
     @Test
     fun effectiveQueryImplementsAllFiveRules() {
-        // The exact 9-sample validation table from DESIGN.md:1312-1322.
-        // Effective ids must be exactly {1, 2, 4, 6}.
-        insertItemRaw(id = 1, type = "schedule", title = "华为笔试", due = iso(FUTURE))
+        // The 9-sample validation table from DESIGN.md:1312-1322, with the four
+        // effective rows given staggered times so the result order (6,4,2,1)
+        // differs from id order — this genuinely exercises ORDER BY
+        // COALESCE(next_occurrence, due), id rather than only the id tie-break.
+        insertItemRaw(id = 1, type = "schedule", title = "华为笔试", due = iso(FUTURE + 4 * MIN))
         insertItemRaw(
             id = 2, type = "schedule", title = "软件工程导论", due = iso(PAST),
-            nextOccurrence = iso(FUTURE), rrule = "FREQ=WEEKLY;BYDAY=MO"
+            nextOccurrence = iso(FUTURE + 3 * MIN), rrule = "FREQ=WEEKLY;BYDAY=MO"
         )
         insertItemRaw(id = 3, type = "schedule", title = "上周的会", due = iso(PAST))
-        insertItemRaw(id = 4, type = "task", title = "改简历", due = iso(FUTURE))
+        insertItemRaw(id = 4, type = "task", title = "改简历", due = iso(FUTURE + 2 * MIN))
         insertItemRaw(id = 5, type = "task", title = "投 10 家", due = iso(FUTURE), done = 1)
         insertItemRaw(
-            id = 6, type = "memo", title = "已投 15 家", due = iso(FUTURE),
+            id = 6, type = "memo", title = "已投 15 家", due = iso(FUTURE + 1 * MIN),
             dueInferred = 1, dueRaw = "近期"
         )
         insertItemRaw(id = 7, type = "memo", title = "被删的备忘", due = iso(FUTURE), deletedAt = iso(NOW))
@@ -75,9 +78,8 @@ class ItemRepositoryTest {
 
         val effective = items.queryEffective(NOW)
 
-        assertEquals(listOf(1L, 2L, 4L, 6L), effective.map { it.id })
-        // Ordering contract: by COALESCE(next_occurrence, due), then id.
-        assertEquals(listOf(1L, 2L, 4L, 6L), effective.map { it.id }.sorted())
+        // Effective ids are exactly {1,2,4,6}; ordered by effective time then id.
+        assertEquals(listOf(6L, 4L, 2L, 1L), effective.map { it.id })
     }
 
     @Test
@@ -88,7 +90,8 @@ class ItemRepositoryTest {
             item(
                 type = ItemType.SCHEDULE, title = "每周例会",
                 due = iso(PAST), nextOccurrence = iso(FUTURE), rrule = "FREQ=WEEKLY;BYDAY=MO"
-            )
+            ),
+            NOW
         )
         val effective = items.queryEffective(NOW)
         assertTrue(effective.any { it.id == id })
@@ -117,36 +120,42 @@ class ItemRepositoryTest {
             item(
                 type = ItemType.MEMO, title = "近期交周报",
                 due = inferredDue, dueInferred = true, dueRaw = "近期"
-            )
+            ),
+            NOW
         )
         val loaded = items.get(id)
         assertNotNull(loaded)
         assertEquals(inferredDue, loaded!!.due)
         assertTrue(loaded.dueInferred)
         assertEquals("近期", loaded.dueRaw)
-        // Exactly now + 180 days, stored as ISO text (never epoch).
-        assertEquals(NOW + TimeUnit.DAYS.toMillis(180), parseIso(loaded.due))
-        assertTrue(loaded.due.matches(ISO_PATTERN))
+        // Exactly now + 180 days, stored as normalized ISO text (never epoch).
+        assertEquals(NOW + TimeUnit.DAYS.toMillis(180), ScheduleTime.epoch(loaded.due))
+        assertTrue(loaded.due.matches(ScheduleTime.PATTERN))
     }
 
     // ==================== CRUD, soft delete, transactions ====================
 
     @Test
     fun crudIsSoftDeleteAndTransactional() {
-        val eventId = events.create(
-            event(title = "秋招", createdAt = iso(NOW)), NOW
-        )
+        val eventId = events.create(event(title = "秋招"), NOW)
         val id = items.create(
-            item(eventId = eventId, type = ItemType.TASK, title = "改简历", due = iso(FUTURE))
+            item(eventId = eventId, type = ItemType.TASK, title = "改简历", due = iso(FUTURE)),
+            NOW
         )
 
         // create → visible in effective set
         assertTrue(items.queryEffective(NOW).any { it.id == id })
+        val originalCreatedAt = items.get(id)!!.createdAt
 
-        // update → title changed, physical row updated
+        // update → title changed, physical row updated, created_at preserved
         val original = items.get(id)!!
-        items.update(original.copy(title = "改简历 v2", updatedAt = iso(NOW + 1000)))
-        assertEquals("改简历 v2", items.get(id)?.title)
+        items.update(
+            original.copy(title = "改简历 v2", createdAt = "1999-01-01T00:00:00.000Z", updatedAt = iso(NOW + 1000)),
+            NOW + 1000
+        )
+        val updated = items.get(id)!!
+        assertEquals("改简历 v2", updated.title)
+        assertEquals("update must never overwrite created_at", originalCreatedAt, updated.createdAt)
 
         // setDone → leaves effective set but row physically remains
         items.setDone(id, done = true, now = NOW + 2000)
@@ -165,17 +174,15 @@ class ItemRepositoryTest {
         val deleted = items.get(id)
         assertNotNull("soft delete must not remove the physical row", deleted)
         assertEquals(iso(NOW + 4000), deleted!!.deletedAt)
-        assertEquals(
-            1L,
-            longQuery("SELECT COUNT(*) FROM item WHERE id = $id")
-        )
+        assertEquals(1L, longQuery("SELECT COUNT(*) FROM item WHERE id = ?", id.toString()))
     }
 
     @Test
     fun setDoneAtomicallyArchivesEventWithoutEffectiveChildren() {
-        val eventId = events.create(event(title = "只有一个任务", createdAt = iso(NOW)), NOW)
+        val eventId = events.create(event(title = "只有一个任务"), NOW)
         val id = items.create(
-            item(eventId = eventId, type = ItemType.TASK, title = "唯一任务", due = iso(FUTURE))
+            item(eventId = eventId, type = ItemType.TASK, title = "唯一任务", due = iso(FUTURE)),
+            NOW
         )
         assertEquals("active", events.get(eventId)?.status)
 
@@ -188,7 +195,7 @@ class ItemRepositoryTest {
 
     @Test
     fun attachToMissingEventFailsAndLeavesItemUntouched() {
-        val id = items.create(item(type = ItemType.TASK, title = "孤儿", due = iso(FUTURE)))
+        val id = items.create(item(type = ItemType.TASK, title = "孤儿", due = iso(FUTURE)), NOW)
         try {
             events.attach(id, eventId = 99999, now = NOW)
             fail("Foreign key must reject attach to a missing event")
@@ -202,13 +209,11 @@ class ItemRepositoryTest {
 
     @Test
     fun eventSummaryCountsMatchView() {
-        val eventId = events.create(
-            event(title = "招聘", category = "招聘", createdAt = iso(NOW)), NOW
-        )
-        items.create(item(eventId = eventId, type = ItemType.SCHEDULE, title = "笔试", due = iso(FUTURE)))
-        items.create(item(eventId = eventId, type = ItemType.TASK, title = "准备", due = iso(FUTURE)))
-        val doneId = items.create(item(eventId = eventId, type = ItemType.TASK, title = "投递", due = iso(FUTURE)))
-        items.create(item(eventId = eventId, type = ItemType.MEMO, title = "备注", due = iso(FUTURE)))
+        val eventId = events.create(event(title = "招聘", category = "招聘"), NOW)
+        items.create(item(eventId = eventId, type = ItemType.SCHEDULE, title = "笔试", due = iso(FUTURE)), NOW)
+        items.create(item(eventId = eventId, type = ItemType.TASK, title = "准备", due = iso(FUTURE)), NOW)
+        val doneId = items.create(item(eventId = eventId, type = ItemType.TASK, title = "投递", due = iso(FUTURE)), NOW)
+        items.create(item(eventId = eventId, type = ItemType.MEMO, title = "备注", due = iso(FUTURE)), NOW)
         items.setDone(doneId, done = true, now = NOW)
 
         val summary = events.listWithSummary().single { it.id == eventId }
@@ -224,11 +229,11 @@ class ItemRepositoryTest {
     @Test
     fun emptyEventStaysActiveAndArchiveFlipsWithChildren() {
         // A brand-new empty container stays active (design-notes:105).
-        val eventId = events.create(event(title = "空容器", createdAt = iso(NOW)), NOW)
+        val eventId = events.create(event(title = "空容器"), NOW)
         assertEquals("active", events.get(eventId)?.status)
 
         // Attach a valid item → still active.
-        val id = items.create(item(type = ItemType.TASK, title = "挂进来", due = iso(FUTURE)))
+        val id = items.create(item(type = ItemType.TASK, title = "挂进来", due = iso(FUTURE)), NOW)
         events.attach(id, eventId, NOW)
         assertEquals("active", events.get(eventId)?.status)
 
@@ -243,7 +248,8 @@ class ItemRepositoryTest {
 
         // A new effective child flips it back to active automatically.
         val newId = items.create(
-            item(eventId = eventId, type = ItemType.SCHEDULE, title = "新日程", due = iso(FUTURE))
+            item(eventId = eventId, type = ItemType.SCHEDULE, title = "新日程", due = iso(FUTURE)),
+            NOW
         )
         assertEquals("active", events.get(eventId)?.status)
         assertTrue(items.queryEffective(NOW).any { it.id == newId })
@@ -251,7 +257,7 @@ class ItemRepositoryTest {
 
     @Test
     fun renameAndManualArchiveUnarchive() {
-        val eventId = events.create(event(title = "旧名", createdAt = iso(NOW)), NOW)
+        val eventId = events.create(event(title = "旧名"), NOW)
         events.rename(eventId, "新名", NOW)
         assertEquals("新名", events.get(eventId)?.title)
         assertEquals(iso(NOW), events.get(eventId)?.updatedAt)
@@ -265,9 +271,10 @@ class ItemRepositoryTest {
 
     @Test
     fun itemsInsideManuallyArchivedEventLeaveEffectiveSet() {
-        val eventId = events.create(event(title = "手动归档", createdAt = iso(NOW)), NOW)
+        val eventId = events.create(event(title = "手动归档"), NOW)
         val id = items.create(
-            item(eventId = eventId, type = ItemType.SCHEDULE, title = "未来日程", due = iso(FUTURE))
+            item(eventId = eventId, type = ItemType.SCHEDULE, title = "未来日程", due = iso(FUTURE)),
+            NOW
         )
         assertTrue(items.queryEffective(NOW).any { it.id == id })
 
@@ -361,7 +368,7 @@ class ItemRepositoryTest {
         startAt: String? = null,
         endAt: String? = null,
         mergedFrom: String? = null,
-        createdAt: String,
+        createdAt: String = iso(NOW),
         updatedAt: String? = null
     ) = Event(
         id = id, title = title, category = category, status = status,
@@ -369,22 +376,18 @@ class ItemRepositoryTest {
         createdAt = createdAt, updatedAt = updatedAt
     )
 
-    private fun longQuery(sql: String): Long =
-        db.rawQuery(sql, null).use { c ->
+    private fun longQuery(sql: String, vararg args: String): Long =
+        db.rawQuery(sql, args).use { c ->
             c.moveToFirst()
             c.getLong(0)
         }
 
-    private fun iso(millis: Long): String = ISO_FORMAT.format(Instant.ofEpochMilli(millis))
-
-    private fun parseIso(text: String): Long = Instant.from(ISO_FORMAT.parse(text)).toEpochMilli()
+    private fun iso(millis: Long): String = ScheduleTime.iso(millis)
 
     private companion object {
         const val NOW = 1_800_000_000_000L
+        const val MIN = 60_000L
         val FUTURE: Long = NOW + TimeUnit.DAYS.toMillis(1)
         val PAST: Long = NOW - TimeUnit.DAYS.toMillis(1)
-        val ISO_FORMAT: DateTimeFormatter =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneId.of("UTC"))
-        val ISO_PATTERN = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z""")
     }
 }

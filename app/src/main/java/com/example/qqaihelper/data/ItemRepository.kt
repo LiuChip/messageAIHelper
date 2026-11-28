@@ -21,18 +21,23 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
 
     companion object {
         /**
-         * 唯一有效集 SQL（design-notes:96-100 原文）。
-         * `:now` 以 `?` 绑定，参数为 epoch `now` 转换后的规范化 ISO-8601 UTC
-         * 字符串；所有时间列均为固定宽度 UTC 格式，字典序即时间序。
+         * 有效性谓词（不含 event_status 子句）——全项目唯一的“条目是否有效”定义。
+         * [EffectiveSql] 与 [EventArchiveRefresher] 都从这里构建，避免谓词漂移。
+         * `?` 绑定 epoch `now` 转换后的规范化 ISO-8601 UTC 字符串。
+         */
+        internal const val ValidityWhere: String =
+            "deleted_at IS NULL AND merged_into IS NULL AND done = 0 " +
+                "AND COALESCE(next_occurrence, due) >= ?"
+
+        /**
+         * 唯一有效集 SQL（design-notes:96-100 / DESIGN.md:1274-1279）。
+         * 在 [ValidityWhere] 之上追加事件未归档子句（规则⑤），并按
+         * COALESCE(next_occurrence, due), id 排序。`:now` 以 `?` 绑定。
          */
         const val EffectiveSql: String =
-            """SELECT * FROM v_joined_item
-               WHERE deleted_at IS NULL
-                 AND merged_into IS NULL
-                 AND done = 0
-                 AND (event_status IS NULL OR event_status != 'archived')
-                 AND COALESCE(next_occurrence, due) >= ?
-               ORDER BY COALESCE(next_occurrence, due), id"""
+            "SELECT * FROM v_joined_item WHERE " + ValidityWhere +
+                " AND (event_status IS NULL OR event_status != 'archived')" +
+                " ORDER BY COALESCE(next_occurrence, due), id"
     }
 
     /** 全部有效条目（未过期、未完成、未软删、未合并、事件未归档），无截断。 */
@@ -49,25 +54,26 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
     fun get(id: Long): Item? = load(helper.readableDatabase, id)
 
     /** 新建条目；返回 rowId。若挂有 event，同事务刷新其归档状态。 */
-    fun create(item: Item): Long {
+    fun create(item: Item, now: Long): Long {
         val db = helper.writableDatabase
         return db.inTransaction {
             val values = toValues(item)
             if (item.id != 0L) values.put("id", item.id)
             val id = db.insertOrThrow("item", null, values)
-            EventArchiveRefresher.refresh(db, item.eventId, ScheduleTime.epoch(item.createdAt))
+            EventArchiveRefresher.refresh(db, item.eventId, now)
             id
         }
     }
 
-    /** 全列更新（created_at 除外）；同事务刷新旧/新所属 event 的归档状态。 */
-    fun update(item: Item) {
+    /** 全列更新（created_at 除外，防止调用方误改历史）；同事务刷新旧/新所属 event 的归档状态。 */
+    fun update(item: Item, now: Long) {
         val db = helper.writableDatabase
         db.inTransaction {
             val previousEventId = load(db, item.id)?.eventId
-            val updated = db.update("item", toValues(item), "id = ?", arrayOf(item.id.toString()))
+            val values = toValues(item)
+            values.remove("created_at")
+            val updated = db.update("item", values, "id = ?", arrayOf(item.id.toString()))
             check(updated == 1) { "Item ${item.id} not found for update" }
-            val now = ScheduleTime.epoch(item.updatedAt ?: item.createdAt)
             EventArchiveRefresher.refresh(db, previousEventId, now)
             EventArchiveRefresher.refresh(db, item.eventId, now)
         }

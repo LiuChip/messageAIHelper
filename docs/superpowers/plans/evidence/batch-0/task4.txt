@@ -32,3 +32,15 @@ Contract decisions (stated explicitly, per plan):
 - create() with explicit non-zero id is supported for migration/tests (insertOrThrow honors provided id).
 
 Known follow-ups (not in Task 4 scope): maintenance worker (Task 5/6) will advance next_occurrence; AppGraph wiring (Task 7) will construct repositories for UI.
+
+Quality-review follow-up fixes (post-APPROVED, landed before Task 7 wiring):
+- Important #1: create/update no longer derive archive-refresh `now` from item.createdAt/updatedAt (stale-time + DateTimeParseException crash risk). Signatures are now create(item, now:Long) and update(item, now:Long); the ISO->epoch round-trip was removed.
+- Important #2: extracted `internal const val ValidityWhere` in ItemRepository.Companion as the single validity predicate; EffectiveSql interpolates it plus the event_status clause, and EventArchiveRefresher builds its COUNT from the same constant — no duplicated predicate, honoring the "single effective SQL" iron law.
+- Minor #3: update() now removes created_at from ContentValues so a caller mutating Item.createdAt cannot overwrite history; test asserts created_at preserved after update.
+- Minor #5: effectiveQueryImplementsAllFiveRules now staggers the four effective rows' times so expected order [6,4,2,1] differs from id order, genuinely exercising ORDER BY COALESCE(next_occurrence,due),id; removed the redundant sorted() re-assertion.
+- Minor #6: ItemRepositoryTest now reuses production ScheduleTime.iso/epoch/PATTERN (androidTest sees internal), removing the duplicated formatter/regex and giving PATTERN a purpose.
+- Minor #4 (manual-archive durability) and #7 (inTransaction file placement) deferred: #4 needs a schema flag / design decision recorded for Task 5/6 maintenance worker; #7 is cosmetic.
+
+Re-verification after fixes (real device XML):
+- Class command exit 0, BUILD SUCCESSFUL; ItemRepositoryTest 11 tests, 0 failures.
+- Full regression `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest` exit 0, BUILD SUCCESSFUL. JVM 60 tests 0 failures; connected aggregate testsuites tests=28 failures=0 errors=0 (ItemRepositoryTest 11, LegacyMemoMigratorTest 10, ScheduleDbHelperTest 6, ExampleInstrumentedTest 1). Logs: .tooling/task4-green2.log, .tooling/task4-full2.log.
