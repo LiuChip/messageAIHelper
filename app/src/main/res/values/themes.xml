@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- 应用主题：固定 Light 模式 -->
-    <style name="Base.Theme.QQAIHelper" parent="Theme.Material3.Light.NoActionBar">
+    <!-- 应用主题：Material3 DayNight（浅/深随系统，任务 8） -->
+    <style name="Base.Theme.QQAIHelper" parent="Theme.Material3.DayNight.NoActionBar">
         <!-- 全局 AlertDialog 使用自定义主题（带缩放动画） -->
         <item name="alertDialogTheme">@style/AppAlertDialogTheme</item>
     </style>

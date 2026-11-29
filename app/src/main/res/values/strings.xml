@@ -8,6 +8,20 @@
     <string name="home_log">运行日志</string>
     <string name="home_settings_cd">设置</string>
 
+    <!-- ================ 四栏导航（任务 8） ================ -->
+    <string name="tab_schedule">日程</string>
+    <string name="tab_input">录入</string>
+    <string name="tab_tools">工具</string>
+    <string name="tab_settings">设置</string>
+    <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>
+    <string name="input_placeholder">录入页（占位）—— 批 1 任务 12 接入文字录入与统一分析</string>
+    <string name="tools_placeholder">工具页（占位）—— 批 5 任务 35 接入 Python 工具目录</string>
+    <string name="settings_placeholder">设置页（占位）—— 后续批次接入规则/画像/备份</string>
+    <string name="legacy_entry_config_center">旧配置中心</string>
+    <string name="legacy_entry_more_settings">更多设置（旧）</string>
+    <string name="legacy_entry_ai_options">AI 与日程设置（旧）</string>
+    <string name="legacy_entry_log_viewer">运行日志（旧）</string>
+
     <!-- ================ 配置中心 ================ -->
     <string name="config_title">配置中心</string>
     <string name="config_card_ai">🤖 AI 接口配置</string>

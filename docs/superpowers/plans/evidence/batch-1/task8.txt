@@ -1,0 +1,65 @@
+Task 8 RED evidence: four tab navigation shell and DayNight theme
+
+Command:
+  bash ./gradlew :app:testDebugUnitTest --tests "*HomeNavigationTest*" --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  (with the task-mandated env exports: JAVA_HOME=temurin-17, HOME/TMPDIR/ANDROID_HOME/ANDROID_USER_HOME/ANDROID_AVD_HOME/GRADLE_USER_HOME under .tooling/)
+
+Result: REAL RED — compilation failure, exit code 1, BUILD FAILED in 10s, 43 actionable tasks.
+  Task :app:compileDebugUnitTestKotlin FAILED
+
+Actual compiler errors (unresolved references — test classes/R.ids/fragments do not exist yet):
+  app/src/test/java/com/example/qqaihelper/ui/HomeNavigationTest.kt:40: error: unresolved reference 'ScheduleFragment'
+  ...: error: unresolved reference 'InputFragment'
+  ...: error: unresolved reference 'ToolsFragment'
+  ...: error: unresolved reference 'SettingsFragment'
+  ...: error: unresolved reference 'bottomNav'  (R.id.bottomNav)
+  ...: error: unresolved reference 'fragmentContainer' (R.id.fragmentContainer)
+  ...: error: unresolved reference 'schedule' / 'input' / 'tools' / 'settings' (menu item ids)
+  Full log: .tooling/task8-red.log
+
+New test (RED, committed before implementation):
+  app/src/test/java/com/example/qqaihelper/ui/HomeNavigationTest.kt — Robolectric @Config(sdk=[35]), 7 tests:
+    1. bottomNavHasExactlyFourTabsInDeclaredOrder — menu size 4, ids schedule/input/tools/settings in order
+    2. tabsUseChineseDefaultLabels (qualifiers "zh") — 日程/录入/工具/设置
+    3. tabsUseEnglishLabels (qualifiers "en") — Schedule/Input/Tools/Settings
+    4. launchSelectsScheduleTabAndFragmentByDefault — selectedItemId == R.id.schedule, ScheduleFragment attached, exactly 1 fragment in manager
+    5. tappingEachTabSwapsFragmentByTagWithoutStacking — each tab swaps container fragment to matching class, findFragmentByTag(Class.name) returns it, exactly 1 fragment, backStackEntryCount == 0
+    6. recreateRetainsSelectedTabAndFragment — select tools, scenario.recreate(), selectedItemId and fragment type retained, still 1 fragment
+    7. dayNightThemeResolvesDistinctPalettes — resolve colorPrimary from activity theme in day and night (RuntimeEnvironment.setQualifiers("+night")), assert distinct values (proves values vs values-night both parent Theme.Material3.DayNight.NoActionBar rather than duplicated Light)
+
+TDD note: full failure output above is real; assertion-level RED (menu/fragment/theme assertions failing at runtime) is unreachable until classes compile, so RED is the standard unresolved-reference compile failure, consistent with task 1/3/4 pattern.
+
+GREEN changes (minimal implementation):
+  - res/menu/home_bottom_nav.xml (new): 4 items ids schedule/input/tools/settings, titles @string/tab_* , system icons
+  - res/layout/activity_home.xml (replaced): FragmentContainerView @id/fragmentContainer + BottomNavigationView @id/bottomNav (menu @menu/home_bottom_nav)
+  - res/layout/fragment_schedule|input|tools|settings.xml (new): centered placeholder TextView (SettingsFragment also has 4 legacy-entry buttons)
+  - ui/ScheduleFragment|InputFragment|ToolsFragment|SettingsFragment.kt (new): trivial inflate; SettingsFragment wires legacy entries → MainActivity/SettingsActivity/AiOptionsActivity/LogViewerActivity
+  - HomeActivity.kt: pure navigation host (kept BaseActivity, LocaleHelper, AppLogger init, AppGraph.ensureColdStart cold-start block from task 7); setOnItemSelectedListener → replace fragment by tag; default schedule; onSaveInstanceState restores selected tab
+  - res/values/themes.xml + res/values-night/themes.xml: Base.Theme.QQAIHelper parent → Theme.Material3.DayNight.NoActionBar (fixes the values-night Light bug)
+  - res/values/strings.xml + res/values-en/strings.xml: tab_schedule/input/tools/settings, placeholders, legacy entries
+  - AndroidManifest.xml: unchanged (HomeActivity already launcher; legacy activities untouched)
+
+GREEN verification command:
+  bash ./gradlew :app:testDebugUnitTest --tests "*HomeNavigationTest*" --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  (same .tooling env exports; plus export JAVA_TOOL_OPTIONS="-Duser.home=$PWD/.tooling/home" — required because Robolectric's dependency resolver
+   keys off JVM user.home (macOS: passwd entry, not HOME) and the sandbox forbids writing the lock file to the real home; redirecting user.home
+   keeps the Robolectric lock, .m2 cache and the downloaded android-all-instrumented jar inside the worktree at .tooling/home/.m2)
+
+GREEN result: exit code 0, BUILD SUCCESSFUL in 21s
+  HomeNavigationTest: tests=7 failures=0 errors=0 skipped=0 time=16.979s
+  Full log: .tooling/task8-green.log
+  android-all-instrumented 15-robolectric-13954326-i7 downloaded into .tooling/home/.m2/repository (193M) — first Robolectric sandbox in the project
+
+VERIFY — full JVM suite:
+  bash ./gradlew :app:testDebugUnitTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  (same env exports + JAVA_TOOL_OPTIONS as above)
+  Result: exit code 0, BUILD SUCCESSFUL in 7s
+  TOTAL tests=77 failures=0 errors=0 skipped=0 (7 test classes; 70 pre-existing + 7 new HomeNavigationTest)
+  Full log: .tooling/task8-fullsuite.log
+
+VERIFY — assemble + lint:
+  bash ./gradlew :app:assembleDebug :app:lintDebug --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  Result: exit code 0, BUILD SUCCESSFUL in 13s, 85 actionable tasks
+  app/build/outputs/apk/debug/app-debug.apk produced (10.7 MB)
+  Lint: 0 errors, 163 warnings — all pre-existing findings in untouched files (DefaultLocale/UnusedAttribute/BatteryLife/SwitchCompat in AiOptionsActivity, ModelCatalog, manifest, SettingsActivity, MainActivity); zero findings in task-8 files (HomeActivity, ui fragments, new layouts/menu, HomeNavigationTest)
+  Full log: .tooling/task8-assemble-lint.log

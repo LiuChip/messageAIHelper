@@ -8,6 +8,20 @@
     <string name="home_log">Logs</string>
     <string name="home_settings_cd">Settings</string>
 
+    <!-- Four tab navigation (Task 8) -->
+    <string name="tab_schedule">Schedule</string>
+    <string name="tab_input">Input</string>
+    <string name="tab_tools">Tools</string>
+    <string name="tab_settings">Settings</string>
+    <string name="schedule_placeholder">Schedule (placeholder) — grouped schedule lands in Task 13</string>
+    <string name="input_placeholder">Input (placeholder) — text input and unified analysis land in Task 12</string>
+    <string name="tools_placeholder">Tools (placeholder) — Python tool catalog lands in Task 35</string>
+    <string name="settings_placeholder">Settings (placeholder) — rules/profiles/backup land in later batches</string>
+    <string name="legacy_entry_config_center">Legacy Config Center</string>
+    <string name="legacy_entry_more_settings">More Settings (legacy)</string>
+    <string name="legacy_entry_ai_options">AI &amp; Schedule Settings (legacy)</string>
+    <string name="legacy_entry_log_viewer">Logs (legacy)</string>
+
     <!-- Config Center -->
     <string name="config_title">Configuration</string>
     <string name="config_card_ai">🤖 AI API Configuration</string>

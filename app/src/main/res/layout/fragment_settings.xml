@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:padding="24dp">
+
+        <TextView
+            android:id="@+id/settingsPlaceholderText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/settings_placeholder"
+            android:textSize="18sp" />
+
+        <!--
+            临时设置入口（任务 8 占位）：旧 MainActivity / SettingsActivity /
+            AiOptionsActivity / LogViewerActivity 仍由此可达；
+            后续批次把对应能力逐栏迁移后才移除。
+        -->
+        <Button
+            android:id="@+id/legacyMainActivityButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="32dp"
+            android:text="@string/legacy_entry_config_center" />
+
+        <Button
+            android:id="@+id/legacySettingsButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/legacy_entry_more_settings" />
+
+        <Button
+            android:id="@+id/legacyAiOptionsButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/legacy_entry_ai_options" />
+
+        <Button
+            android:id="@+id/legacyLogViewerButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/legacy_entry_log_viewer" />
+    </LinearLayout>
+</ScrollView>
