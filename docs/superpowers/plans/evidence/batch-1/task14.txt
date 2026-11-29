@@ -1,0 +1,17 @@
+# Task 14 — AlarmManager 提醒 + AI 一键撤销
+
+## RED
+- ReminderSchedulerTest / AiUndoRepositoryTest 首次编译失败（unresolved 'ReminderScheduler'/'AiUndoRepository'）。
+- ReminderScheduler.kt PendingIntent? 可空性编译错误（子代理修，requireNotNull）。
+- AiUndoRepository inTransaction receiver 编译错误（子代理修）。
+
+## GREEN
+- ReminderSchedulerTest（instrumented, API35 emulator-5554）: 5/5 通过
+- AiUndoRepositoryTest（instrumented, API35 emulator-5554）: 4/4 通过
+  - 含「无 ai_create audit 行」幂等边界用例。
+
+## 生产改动
+- reminder/ReminderScheduler（future only、API31 PendingIntent flag fallback、取消/重建）
+- reminder/ReminderReceiver、reminder/ReminderNotifier
+- data/AiUndoRepository（软删最新 AI 批次 + 取消提醒 + audit ai_undo + 幂等）
+- AndroidManifest 注册 Receiver；BootReceiver 重排提醒。
