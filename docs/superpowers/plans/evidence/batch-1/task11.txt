@@ -1,0 +1,146 @@
+任务 11：DecisionApplier（代码侧判定：AnalysisResult → DB 写入或草稿）
+=====================================================================
+
+时间：2026-11-29 14:0x（本地）；工作树 .agents/worktrees/ai-schedule-rework（基线 83a4981，任务 10 之后）。
+
+## 范围（plan ### 任务 11）
+
+- 新建 `app/src/main/java/com/example/qqaihelper/ai/DecisionApplier.kt`
+- 新建 `app/src/main/java/com/example/qqaihelper/data/ConflictDetector.kt`
+- 新建 `app/src/androidTest/java/com/example/qqaihelper/ai/DecisionApplierTest.kt`（16 个用例）
+
+## RED（先写全量测试，再写实现）
+
+命令（完整环境导出：JAVA_HOME=temurin-17；HOME/TMPDIR/XDG_CACHE_HOME/ANDROID_HOME=
+ANDROID_USER_HOME/ANDROID_AVD_HOME/GRADLE_USER_HOME 全部指向 $PWD/.tooling/...；
+JAVA_TOOL_OPTIONS=-Duser.home=$PWD/.tooling/home）：
+
+  bash ./gradlew :app:connectedDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.ai.DecisionApplierTest \
+    --console=plain -Dkotlin.compiler.execution.strategy=in-process
+
+退出码 1（真实 RED，编译期失败，.tooling/task11-red.log）：
+
+  e: .../ai/DecisionApplierTest.kt:70:35 Unresolved reference 'DecisionApplier'.
+  e: .../ai/DecisionApplierTest.kt:83:19 Unresolved reference 'DecisionApplier'.
+  e: .../ai/DecisionApplierTest.kt:112:32 Unresolved reference 'decision'.
+  e: .../ai/DecisionApplierTest.kt:113:27 Unresolved reference 'itemIds'.
+  e: .../ai/DecisionApplierTest.kt:114:48 Unresolved reference 'draftId'.
+  …（级联未解析引用；apply 被解析成 stdlib T.apply）
+
+RED 顺带暴露两个测试自身的问题（在 GREEN 前修正测试，不动生产代码语义）：
+1. 测试原稿 subclass `ThrowingDraftRepository : DraftRepository` → 编译器报
+   "This type is final, so it cannot be extended" /
+   "'insertDraft' in 'DraftRepository' is final and cannot be overridden"（red.log:313-314）。
+   DraftRepository 是 final 类——原子性回滚测试改用构造器缝隙：DecisionApplier 增加
+   `draftWriter` 函数参数（默认委托 DraftRepository.insertDraft），测试注入抛异常 lambda。
+2. 由此确定了 draft 原子性测试的技术路径（无需开放生产类的可见性）。
+
+## GREEN
+
+同一命令重跑：退出码 0，BUILD SUCCESSFUL in 7s（.tooling/task11-green.log）。
+XML（app/build/outputs/androidTest-results/connected/debug/TEST-schedule_test(AVD) - 15.xml）：
+
+  tests="15" failures="0" errors="0" skipped="0"
+
+（复审后同类共 16 用例，最终 GREEN tests="16" failures="0"。）
+
+15 个用例（覆盖 plan RED 矩阵 8 条 + VERIFY/质量项）：
+1. lowConfidenceGoesToDraftInsteadOfItem（conf 0.5 → draft pending + audit ai_low_confidence，
+   proposed_json 回放，结果引用 draftId，无 item）
+2. confidenceBoundary070IsAppliedNotDrafted（0.7 边界严格小于才进草稿）
+3. updateWithMissingTargetDowngradesToCreate（不存在 999 / target null → 降级 create，
+   audit ai_downgrade reason 含「降级」，不挂载）
+4. updateWithArchivedTargetDowngradesAndDoesNotAttach（归档事件同降级且不挂载）
+5. pastDueIsRejectedWithAuditOnlyAndNoItem（过去时间 → 无 item 无 draft，
+   仅 audit ai_rejected_past，reason 含被拒 ISO）
+6. overlappingCreateGoesToDraftAndNeverOverwritesExisting（重叠 → 只进草稿标「可能冲突」，
+   原有条目 title/due/content/updated_at 一字不动；对照非重叠 create 正常落库）
+7. touchingIntervalsDoNotConflict（[2h,3h) 与 [3h,4h) 首尾相接不算冲突）
+8. ignoreOnlyWritesAuditRow（仅 audit ai_ignore，结果 AnalysisResult(d, [], null)）
+9. validCreatePersistsItemWithAiCreatedFlag（ai_created 列裸 SQL 断言=1，audit ai_create
+   的 item_id 外键回指；type/due ISO/dueInferred/sourceApp/Sender 传播）
+10. validCreateAttachesToExistingTargetEvent（合法 target → item.eventId 挂载）
+11. validUpdateSupplementsEventPreservingOriginalFields（只给目标事件补新条目，
+    原条目字段与 updated_at 完全不动，audit ai_update）
+12. noDateCreateUsesNowPlus180Days（无日期 & 自然语言「明天下午三点」→ 严格 now+180 天、
+    due_inferred=1、due_raw 保原词）
+13. coordinatorEndToEndAppliesRealDecision（fake LLM 回包 → AnalysisCoordinator.analyze
+    → DecisionParser → DecisionApplier.apply → 真实 SQLite 落 item）
+14. invalidJsonNeverClearsExistingItems（缺 reason 的回包 → DecisionParseException，
+    既有 2 条 item/有效条目原样保留，0 draft 0 audit）
+15. draftFailureRollsBackAudit（draftWriter 抛异常 → 整事务回滚，audit/item/draft 全 0）
+16. createWithArchivedTargetDoesNotAttachOrResurrect（复审补测：归档 target 不挂载、
+    归档事件不被复活——详见「复审」节）
+
+## 全量回归（GREEN 后，含复审修复后的终跑）
+
+  bash ./gradlew --stop --console=plain                     # Robolectric 锁坑先停 daemon
+  bash ./gradlew :app:testDebugUnitTest :app:connectedDebugAndroidTest \
+    --console=plain -Dkotlin.compiler.execution.strategy=in-process
+
+退出码 0，BUILD SUCCESSFUL in 11s（.tooling/task11-regression2.log，复审修复后终跑）。
+- JVM（testDebugUnitTest）：tests=115, failures=0, errors=0（16+1+22+13+8+27+11+10+7，9 个类）
+- 仪器（connectedDebugAndroidTest）：tests=64, failures=0, errors=0
+  = AppGraphMigration 5 + Example 1 + AnalysisCoordinator 7 + **DecisionApplier 16** +
+    ItemRepository 11 + LegacyMemoMigrator 10 + MaintenanceRepository 5 +
+    MaintenanceScheduler 3 + ScheduleDbHelper 6
+- 0 失败，提交前达标。
+- 计数说明：task10 证据行 143 记过「全量 connected 96」，与本轮实测不符；
+  64-16=48 ≈ 96/2，判断 task10 是把 XML 用例数与 logcat 文件数重复累加（task10 自己
+  行 66 的 JVM=115 与本轮 115 一致，「105」为笔误）。本文件数字为 XML 实测。
+
+## 复审（REVIEW：对照 DESIGN.md:2500-2518 质量检查）
+
+复审发现一个真实缺陷并按 RED→GREEN 修复：
+- 问题：CREATE 分支 `attachEventId = target?.id` 在 target 已归档时仍挂载，而
+  ItemRepository.create 的 EventArchiveRefresher 会把有有效子条目的容器拉回 active
+  ——即「复活归档事件」（正是 AnalysisCoordinatorTest 用裸 SQL 建归档事件要规避的副作用）。
+- RED：新增用例 createWithArchivedTargetDoesNotAttachOrResurrect，
+  .tooling/task11-reviewfix-red.log 退出码 1：
+  `java.lang.AssertionError: 归档 target 不挂载 expected null, but was:<1>`
+  （tests="16" failures="1"）。
+- 修复：挂载条件收紧为 `target?.takeIf { validTarget }?.id`（真实存在且未归档才挂载）。
+- GREEN：同命令重跑退出码 0，tests="16" failures="0"（.tooling/task11-reviewfix-green.log）。
+- 其余质量项均由矩阵覆盖：update 非存在降级（用例 3/4）、draft 原子性（用例 15）、
+  过去时间注入 Clock（全部断言基于固定 NOW=1_800_000_000_000）。
+
+## 实现要点（对照 DESIGN.md:2511-2518）
+
+- `DecisionApplier.apply(request, decision, effectiveSnapshot): AnalysisResult`：
+  单次调用全部写操作包在一个 `db.inTransaction`（item+audit 或 draft+audit 同事务，
+  失败整回滚——用例 15 验证）。
+- 判定次序：ignore（仅 audit）→ conf<0.7（draft+audit）→ 时间解析 → 过去拒绝
+  （仅 audit）→ update 目标校验（EventRepository.get 真实 SQL；不存在/null/归档 →
+  降级 create 不挂载）→ create 冲突检测（ConflictDetector）→ 落 item。
+- 时间：计算全用 epoch Long，落库全用 ScheduleTime.iso 文本；ai_created=1 恒写。
+- `ConflictDetector.findConflict`：半开区间 [start,end)，item 无 end_at 默认 60 分钟
+  （design-notes #4），首尾相接不算重叠；只读，不写系统日历，绝不覆盖已有条目。
+
+## 规格歧义决议（记录进代码 KDoc）
+
+1. **自然语言 due_text 不解析**：任务 11 范围没有 NL 日期解析器（plan 未列 DueTextParser）。
+   due_text/due_raw 只有精确匹配 ScheduleTime.PATTERN 的 ISO 文本才算「已解析」；
+   其余（如「明天下午三点」）按「无日期」走 now+180 天推断回退，原词存 due_raw。
+2. **过去时间 → 仅 audit，不进草稿**：DESIGN「直接拒绝」+ design-notes「过去时间拒绝
+   写 item 并记录 rejected audit」；draft 语义是「转人工确认」，被拒不需要人工确认。
+3. **冲突检测只针对已解析的确定时间**：now+180 是推断兜底不是真实时间主张，模糊事项
+   彼此不构成冲突（否则所有无日期条目全撞同一时刻）。重叠一律走 draft+ai_conflict，
+   绝不改写已有条目。
+4. **合法 update 语义 = 只补不改**：给目标事件补一条新条目（ai_created=1），原条目
+   字段一字不动；补充条目与容器内既有条目时间相同属正常（如补交截止时间），不做
+   冲突拦截。降级 create 则照常做冲突检测。
+5. **原子性测试缝隙**：DraftRepository 是 final 类，不能继承注入失败——构造器增加
+   `draftWriter` 函数参数（默认委托 insertDraft），测试注入抛异常 lambda 验证回滚。
+6. **draft 的 proposed_json**：用 org.json 重放决策九字段（snake_case 同 LLM 契约），
+   供后续人工确认界面原样重放。
+
+## 提交
+
+  git add app/src/main/java/com/example/qqaihelper/ai/DecisionApplier.kt \
+          app/src/main/java/com/example/qqaihelper/data/ConflictDetector.kt \
+          app/src/androidTest/java/com/example/qqaihelper/ai/DecisionApplierTest.kt \
+          docs/superpowers/plans/evidence/batch-1/task11.txt
+  git commit -m "feat: apply decisions with code-enforced guardrails"
+
+（SHA 见最终汇报；只加任务 11 文件，.tooling/ 已被 gitignore。）
