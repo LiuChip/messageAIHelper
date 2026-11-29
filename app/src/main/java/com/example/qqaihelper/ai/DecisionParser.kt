@@ -74,7 +74,12 @@ object DecisionParser {
         if (root !is JSONObject) {
             throw DecisionParseException("决策必须是单个 JSON object，实际是 ${root.javaClass.simpleName}")
         }
-        if (tokener.nextClean() != END_OF_INPUT) {
+        // nextClean 会跳过 JS 注释（// 与 /* */），不能用它做「无额外正文」检查；
+        // 逐字符检查，JSON 之后出现任何非空白字符（含注释）都拒绝。
+        while (true) {
+            val c = tokener.next()
+            if (c == END_OF_INPUT) break
+            if (c <= ' ') continue
             throw DecisionParseException("JSON 后有额外正文，拒绝")
         }
 

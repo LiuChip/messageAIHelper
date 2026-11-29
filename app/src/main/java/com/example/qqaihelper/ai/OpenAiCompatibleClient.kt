@@ -69,7 +69,13 @@ class OpenAiCompatibleClient(
                 client.newCall(request).execute().use { response ->
                     val bodyText = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        throw LlmException("LLM HTTP ${response.code}：${bodyText.take(SNIPPET_LIMIT)}")
+                        // 服务端错误体可能回显已发送的 API key（401 常见），嵌入前必须脱敏。
+                        val redacted = if (apiKey.length >= 8) {
+                            bodyText.replace(apiKey, "«redacted»")
+                        } else {
+                            bodyText
+                        }
+                        throw LlmException("LLM HTTP ${response.code}：${redacted.take(SNIPPET_LIMIT)}")
                     }
                     parseContent(bodyText)
                 }

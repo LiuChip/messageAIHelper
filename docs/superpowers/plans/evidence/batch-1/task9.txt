@@ -102,3 +102,12 @@ FULL regression (no filter, proves the whole suite + build):
   Full log: .tooling/task9-full.log
 
 Emulator note: emulator-5554 (API35) left untouched (no install/start/stop), per task constraints.
+
+## 审查修复（lead，2026-11-29）
+质量审查 1 Medium + 2 Low 处置：
+- [M] OpenAiCompatibleClient.kt:72 401 错误体可能回显 API key → 修复：嵌入片段前 bodyText.replace(apiKey, "«redacted»")（apiKey.length>=8 才启用）；新增测试 http401EchoingApiKeyIsRedactedInExceptionMessage（断言消息含 401、不含 key、含 «redacted»；初版重复消费 mock 响应致超时，合并为单次调用三断言）。
+- [L] DecisionParser.kt:77 nextClean 跳过 JS 注释 → 修复：逐字符 tokener.next() 循环，非空白字符（含 // 与 /* */）一律拒绝；新增 rejectsJsLineCommentTailAfterJsonObject / rejectsJsBlockCommentTailAfterJsonObject。
+- [L] 同步 execute() 协程取消不中断在飞调用 → 记录为已知限制（callTimeout 兜底；任务 10 AnalysisCoordinator 若需取消语义改 enqueue+suspendCancellableCoroutine）。
+
+重跑：bash ./gradlew :app:testDebugUnitTest → BUILD SUCCESSFUL（115 tests，1 首跑失败为测试自身缺陷已修）。
+日志：.tooling/task9-reviewfix.log（失败定位）/ .tooling/task9-reviewfix2.log（全绿）。

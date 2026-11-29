@@ -176,6 +176,23 @@ class DecisionParserTest {
     }
 
     @Test
+    fun rejectsJsLineCommentTailAfterJsonObject() {
+        // JSONTokener.nextClean 会跳过 // 注释；逐字符检查必须把它当额外正文拒绝。
+        assertRejected(
+            """{"action": "ignore", "confidence": 0.9, "reason": "r"} // note""",
+            "额外正文"
+        )
+    }
+
+    @Test
+    fun rejectsJsBlockCommentTailAfterJsonObject() {
+        assertRejected(
+            """{"action": "ignore", "confidence": 0.9, "reason": "r"} /* note */""",
+            "额外正文"
+        )
+    }
+
+    @Test
     fun rejectsNonObjectRootElement() {
         assertRejected("""[{"action": "ignore", "confidence": 0.9, "reason": "r"}]""")
     }
