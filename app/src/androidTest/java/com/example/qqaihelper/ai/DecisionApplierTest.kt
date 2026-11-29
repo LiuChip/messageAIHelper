@@ -499,6 +499,140 @@ class DecisionApplierTest {
         assertEquals(0L, draftCount())
     }
 
+    // ==================== 审查加固：形似 ISO 日历非法 → 按未解析回退 ====================
+
+    @Test
+    fun calendarInvalidIsoLikeFallsBackToInferred() {
+        // 2027-02-30 不是合法日历日：SMART 解析会抛 DateTimeParseException
+        // 或静默滚到 3 月 2 日——必须按「未解析」回退 180 天推断，原词留 due_raw。
+        val d = decision(
+            action = Action.CREATE, confidence = 0.9,
+            reason = "非法日历日", title = "假 ISO",
+            dueText = "2027-02-30T08:00:00.000Z"
+        )
+
+        val result = applier.apply(textRequest(), d, items.queryEffective(NOW))
+
+        assertEquals(1, result.itemIds.size)
+        val item = items.get(result.itemIds.single())!!
+        assertEquals("形似 ISO 但日历非法 → 180 天推断", ScheduleTime.iso(NOW + 180 * DAY), item.due)
+        assertTrue(item.dueInferred)
+        assertEquals("原词保留 due_raw", "2027-02-30T08:00:00.000Z", item.dueRaw)
+        assertEquals(listOf("ai_create"), auditActions())
+    }
+
+    // ==================== 审查加固：推断占位不参与冲突判定 ====================
+
+    @Test
+    fun inferredExistingItemDoesNotConflictWithRealSchedule() {
+        // 既有条目是 180 天推断占位（due_inferred=1）：真日程不该撞上它的假时间。
+        // 若不剔除推断条目，本用例所有条目会撞在同一 now+180d 时刻而进草稿。
+        db.insertOrThrow(
+            "item", null,
+            ContentValues().apply {
+                putNull("event_id")
+                put("type", "memo")
+                put("title", "模糊备忘")
+                put("due", ScheduleTime.iso(NOW + 180 * DAY))
+                put("due_inferred", 1)
+                put("due_raw", "近期")
+                put("done", 0)
+                put("ai_created", 0)
+                put("created_at", ScheduleTime.iso(NOW))
+            }
+        )
+        // 真日程给一个与推断占位完全相同的时刻
+        val sameInstant = decision(
+            action = Action.CREATE, confidence = 0.9,
+            reason = "真日程", title = "真实安排",
+            dueText = ScheduleTime.iso(NOW + 180 * DAY)
+        )
+
+        val result = applier.apply(textRequest(), sameInstant, items.queryEffective(NOW))
+
+        assertEquals("推断占位不算冲突，真日程直接落库", 1, result.itemIds.size)
+        assertEquals(2L, itemCount())
+        assertEquals("没有草稿", 0L, draftCount())
+        val real = items.get(result.itemIds.single())!!
+        assertEquals("真日程保持自己声明的时刻", ScheduleTime.iso(NOW + 180 * DAY), real.due)
+        assertFalse("真日程不是推断", real.dueInferred)
+    }
+
+    // ==================== 审查加固：update 对其他事件做冲突检测 ====================
+
+    @Test
+    fun updateConflictsWithOtherEventItems() {
+        // 目标事件 A + 其他事件 B 各有条目；update 到 A 时与 B 的确定时间
+        // 重叠 → 进草稿（DESIGN 规则 4 未把冲突检测限定在容器内）。
+        val eventA = insertEventRaw("目标容器")
+        val eventB = insertEventRaw("其他容器")
+        createItem("B 的安排", NOW + 2 * HOUR, eventId = eventB)
+        val d = decision(
+            action = Action.UPDATE, targetEventId = eventA, confidence = 0.9,
+            reason = "撞 B", title = "补充条目",
+            dueText = ScheduleTime.iso(NOW + 2 * HOUR)
+        )
+
+        val result = applier.apply(textRequest(), d, items.queryEffective(NOW))
+
+        assertEquals("跨事件重叠不写 item", 1L, itemCount())
+        assertNotNull("跨事件重叠进草稿", result.draftId)
+        assertEquals(1, drafts.listPending().size)
+        assertTrue(drafts.listPending().single().reason.contains("可能冲突"))
+        assertEquals(listOf("ai_conflict"), auditActions())
+    }
+
+    @Test
+    fun updateIgnoringOwnEventItemsConflicts() {
+        // 对照组：update 与**目标容器自身**条目时间重合属正常补充，不拦截；
+        // 其他事件没有条目时，同样的时刻应正常落库。
+        val eventA = insertEventRaw("目标容器")
+        createItem("A 自己的安排", NOW + 2 * HOUR, eventId = eventA)
+        val d = decision(
+            action = Action.UPDATE, targetEventId = eventA, confidence = 0.9,
+            reason = "补充同类", title = "补充条目",
+            dueText = ScheduleTime.iso(NOW + 2 * HOUR)
+        )
+
+        val result = applier.apply(textRequest(), d, items.queryEffective(NOW))
+
+        assertEquals("容器内重合是正常补充", 1, result.itemIds.size)
+        assertEquals(2L, itemCount())
+        assertEquals(0L, draftCount())
+        assertEquals(listOf("ai_update"), auditActions())
+    }
+
+    // ==================== 审查加固：空白标题/内容/原词守卫 ====================
+
+    @Test
+    fun blankTitleFallsBackToRawContent() {
+        val d = decision(
+            action = Action.CREATE, confidence = 0.9,
+            reason = "空白标题", title = "   ",
+            dueText = ScheduleTime.iso(NOW + DAY)
+        )
+
+        applier.apply(textRequest("拍 X 光片复查"), d, items.queryEffective(NOW))
+
+        val item = items.queryEffective(NOW).single()
+        assertEquals("空白标题走原文兜底", "拍 X 光片复查", item.title)
+    }
+
+    @Test
+    fun blankContentAndDueRawStoredAsNull() {
+        val d = decision(
+            action = Action.CREATE, confidence = 0.9,
+            reason = "空白守卫", title = "守卫测试",
+            content = "  ", dueRaw = "   "
+        )
+
+        applier.apply(textRequest(), d, items.queryEffective(NOW))
+
+        val item = items.queryEffective(NOW).single()
+        assertNull("空白 content 存 null", item.content)
+        assertNull("空白 due_raw 存 null（不冒充有原词）", item.dueRaw)
+    }
+
     // ==================== fakes 与辅助 ====================
 
     /** 固定时钟：全部断言基于 NOW，过去时间判定不依赖真机时间（注入 Clock）。 */

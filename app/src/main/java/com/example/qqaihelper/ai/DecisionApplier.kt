@@ -17,6 +17,7 @@ import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.inTransaction
+import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.json.JSONObject.NULL
@@ -39,12 +40,17 @@ import org.json.JSONObject.NULL
  * 绝不把 epoch 存进数据库。
  *
  * 边界决议（任务 11 范围内，见 evidence/batch-1/task11.txt）：
- * - 任务 11 无自然语言日期解析器：due_text/due_raw 只有精确 ISO 文本才视为已解析，
- *   其余一律按「无日期」走 now+180 天推断回退，原词存进 due_raw；
+ * - 任务 11 无自然语言日期解析器：due_text/due_raw 只有精确且**日历合法**的
+ *   ISO 文本才视为已解析；形似 ISO 但日历非法（月 13、2 月 30 日、25 时）
+ *   按「未解析」回退 now+180 天推断，原词存进 due_raw；
  * - 冲突检测只针对「已解析的确定时间」：180 天推断值不是真实时间主张，
- *   模糊事项彼此不构成冲突（否则所有无日期条目都撞在同一时刻）；
+ *   模糊事项彼此不构成冲突（否则所有无日期条目都撞在同一时刻）；已有条目
+ *   侧同理——推断 due 的既有条目不参与冲突判定（占位时间不是真实主张，
+ *   真日程不该撞上它的假时间）；
  * - 合法 update 的语义是「给目标事件补一条新条目」：原条目字段一字不动，
- *   补充条目与容器内既有条目时间相同属正常（如补交截止时间），不做冲突拦截。
+ *   容器内既有条目时间重合属正常（如补交截止时间）不做拦截；与**其他
+ *   事件**的确定时间仍做冲突检测（DESIGN 规则 4 未限定作用域），
+ *   检测面为快照剔除目标事件自身条目。
  *
  * 事务：单次 [apply] 的全部写操作（item+audit 或 draft+audit）包在一个
  * DB 事务里，任何一步失败整体回滚（draft 原子性）。
@@ -147,10 +153,23 @@ class DecisionApplier(
         }
 
         // 规则 5（update 分支）：合法 update 只给目标事件补一条新条目，
-        // 原条目字段一字不动；补充条目与容器内条目时间重合属正常，不做冲突拦截。
+        // 原条目字段一字不动；容器内既有条目时间重合属正常，不做拦截。
+        // 与其他事件的确定时间仍做冲突检测（DESIGN 规则 4 未限定作用域），
+        // 检测面为快照剔除目标事件自身条目。
         if (decision.action == Action.UPDATE) {
+            val attachedTarget = requireNotNull(target) {
+                "UPDATE 分支到达此处前 validTarget 已校验，target 不可能为 null"
+            }
+            val conflict = conflictOf(
+                resolution, effectiveSnapshot.filter { it.eventId != attachedTarget.id }
+            )
+            if (conflict != null) {
+                return draftForHuman(
+                    request, decision, conflictNote(conflict), ACTION_CONFLICT, db, now
+                )
+            }
             val itemId = insertItem(
-                request, decision, resolution, attachEventId = target!!.id, now
+                request, decision, resolution, attachEventId = attachedTarget.id, now
             )
             audit(db, ACTION_UPDATE, itemId, decision.reason, now)
             return AnalysisResult(decision, listOf(itemId), null)
@@ -216,9 +235,15 @@ class DecisionApplier(
     )
 
     /**
-     * 规则 7 的落地：due_text/due_raw 里只有精确 ISO 文本才算「已解析」
-     * （任务 11 无 NL 解析器）；否则 now+180 天推断，原词（due_raw 优先，
-     * 其次 due_text，最后原文兜底）存进 due_raw 列。
+     * 规则 7 的落地：due_text/due_raw 里只有精确且**日历上合法**的 ISO 文本
+     * 才算「已解析」（任务 11 无 NL 解析器）；否则 now+180 天推断，原词
+     * （due_raw 优先，其次 due_text，最后原文兜底）存进 due_raw 列。
+     *
+     * 防御：LLM 可能产出形如 ISO 但日历非法的串（`2027-13-01`、
+     * `2027-02-30T25:00` 等）——正则只查形状，[ScheduleTime.epoch] 的
+     * SMART 解析会静默滚到别的时刻或直接抛 [DateTimeParseException]。
+     * 这里统一按「解析失败」处理：回退 180 天推断、原词保留 due_raw，
+     * 绝不让异常逃出 [apply]、也绝不静默改写 LLM 写下的时间主张。
      */
     private fun resolveDue(
         decision: Decision,
@@ -247,11 +272,20 @@ class DecisionApplier(
     }
 
     private fun explicitEpoch(decision: Decision): Long? {
-        if (decision.dueText != null && ScheduleTime.PATTERN.matches(decision.dueText)) {
-            return ScheduleTime.epoch(decision.dueText)
-        }
-        if (decision.dueRaw != null && ScheduleTime.PATTERN.matches(decision.dueRaw)) {
-            return ScheduleTime.epoch(decision.dueRaw)
+        val candidates = listOfNotNull(decision.dueText, decision.dueRaw)
+        for (candidate in candidates) {
+            if (ScheduleTime.PATTERN.matches(candidate)) {
+                try {
+                    val epoch = ScheduleTime.epoch(candidate)
+                    // 往返校验：SMART 解析会把 2 月 30 日静默滚成 2 月 28 日、
+                    // 25 时静默滚到次日 1 时——解析不抛异常不等于文本合法。
+                    // 只有已经是规范定宽形式的文本才能原样复原；复原不一致
+                    // 的一律视为「未解析」，走推断回退，原词留在 due_raw。
+                    if (ScheduleTime.iso(epoch) == candidate) return epoch
+                } catch (_: DateTimeParseException) {
+                    // 形似 ISO 但字段越界（25:00 等，SMART 也抛）→ 视为未解析。
+                }
+            }
         }
         return null
     }
@@ -269,15 +303,20 @@ class DecisionApplier(
         val item = Item(
             id = 0L,
             eventId = attachEventId,
+            // LLM 未给 type 时按 MEMO 落库（DESIGN item 三类中备忘是最低
+            // 假设——不冒充日程/任务，用户可在草稿确认后改）。
             type = decision.type ?: ItemType.MEMO,
-            title = decision.title ?: request.rawContent.take(TITLE_FALLBACK_LEN).ifBlank { "未命名" },
+            // 空白标题（""）与 null 同样走原文兜底，不留空标题行。
+            title = decision.title?.take(TITLE_FALLBACK_LEN)?.takeIf { it.isNotBlank() }
+                ?: request.rawContent.take(TITLE_FALLBACK_LEN).ifBlank { "未命名" },
             due = resolution.iso,
             dueInferred = resolution.inferred,
-            dueRaw = resolution.dueRaw,
+            // 空白原词（""）视同无词，存 null 而不是空串。
+            dueRaw = resolution.dueRaw?.takeIf { it.isNotBlank() },
             nextOccurrence = null,
             rrule = null,
             done = false,
-            content = decision.content,
+            content = decision.content?.takeIf { it.isNotBlank() },
             sourceItems = null,
             mergedInto = null,
             deletedAt = null,

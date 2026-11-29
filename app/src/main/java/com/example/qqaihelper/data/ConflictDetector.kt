@@ -18,15 +18,21 @@ object ConflictDetector {
     /**
      * 在有效快照里找出与提议开始时间重叠的第一条条目；无重叠返回 null。
      *
+     * 检测面只含「确定时间」的条目：`due_inferred=1` 的条目是 180 天
+     * 推断占位（不是真实时间主张），不参与判定——真日程不该撞上模糊
+     * 条目的假时间。
+     *
      * @param proposedStartEpoch 提议开始时间（epoch 毫秒，仅用于计算，不落库）
      * @param effective 当前有效条目（ItemRepository.queryEffective 的结果）
      */
     fun findConflict(proposedStartEpoch: Long, effective: List<Item>): Item? {
         val proposedEnd = proposedStartEpoch + DEFAULT_DURATION_MS
-        return effective.firstOrNull { item ->
-            val start = ScheduleTime.epoch(item.nextOccurrence ?: item.due)
-            val end = start + DEFAULT_DURATION_MS
-            proposedStartEpoch < end && start < proposedEnd
-        }
+        return effective.asSequence()
+            .filter { !it.dueInferred }
+            .firstOrNull { item ->
+                val start = ScheduleTime.epoch(item.nextOccurrence ?: item.due)
+                val end = start + DEFAULT_DURATION_MS
+                proposedStartEpoch < end && start < proposedEnd
+            }
     }
 }
