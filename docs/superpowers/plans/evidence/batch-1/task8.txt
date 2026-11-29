@@ -63,3 +63,11 @@ VERIFY — assemble + lint:
   app/build/outputs/apk/debug/app-debug.apk produced (10.7 MB)
   Lint: 0 errors, 163 warnings — all pre-existing findings in untouched files (DefaultLocale/UnusedAttribute/BatteryLife/SwitchCompat in AiOptionsActivity, ModelCatalog, manifest, SettingsActivity, MainActivity); zero findings in task-8 files (HomeActivity, ui fragments, new layouts/menu, HomeNavigationTest)
   Full log: .tooling/task8-assemble-lint.log
+
+## 双审查结论（2026-11-29）
+- 规格审查 ✅ spec compliant：4 栏顺序/标签、replace-by-tag 无回栈、重建保留选中、双主题 DayNight、manifest 未动、证据真实（RED unresolved 引用编译失败、GREEN 7/7、全量 77、XML 复核 77/0 失败）。非阻塞观察：MemoListActivity 暂不可达（任务 13 取代）；重建时 fragment 重新实例化（占位无状态，暂无害）。
+- 质量审查 APPROVED：3 LOW + 1 INFO（已登记，不阻塞）：
+  1. LOW 潜伏：showFragment 旋转后总是替换新实例，未来有状态内容 fragment 的视图状态（滚动/输入）会丢；任务 13 落地真实列表时用 findFragmentByTag 守卫。
+  2. LOW：MemoListActivity 不可达，后续接线或确认移除死 manifest 条目。
+  3. LOW：4 个死字符串 values/strings.xml:6-9 与 values-en 同位置（home_title/home_memo/home_log/home_settings_cd）待删。
+  4. INFO：edge-to-edge 下内容绘制进状态栏，内容任务需规划顶部 inset；BottomNavigationView 已在 material 1.10.0 内部自处理（反编译验证），勿重复修。
