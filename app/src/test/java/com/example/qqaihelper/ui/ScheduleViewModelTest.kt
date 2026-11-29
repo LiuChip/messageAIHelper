@@ -1,0 +1,235 @@
+package com.example.qqaihelper.ui
+
+import android.content.ContentValues
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.Clock
+import com.example.qqaihelper.data.Event
+import com.example.qqaihelper.data.Item
+import com.example.qqaihelper.data.ItemType
+import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleTime
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import android.os.Looper
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ScheduleViewModelTest {
+
+    private lateinit var context: Context
+    private lateinit var graph: AppGraph
+    private lateinit var viewModel: ScheduleViewModel
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        graph = AppGraph(context, FixedClock(NOW))
+        viewModel = ScheduleViewModel(graph)
+    }
+
+    @After
+    fun tearDown() {
+        graph.close()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @Test
+    fun groupsEffectiveItemsUnderTwoEventsAndUncategorizedContainer() {
+        val firstEvent = graph.events.create(event("Trip"), NOW)
+        val secondEvent = graph.events.create(event("Work"), NOW)
+        val firstItem = graph.items.create(item("Train", firstEvent), NOW)
+        val secondItem = graph.items.create(item("Report", secondEvent), NOW)
+        val looseItem = graph.items.create(item("Remember milk", null), NOW)
+
+        viewModel.loadSchedule()
+        val state = awaitState()
+
+        assertEquals(3, state.events.size)
+        assertEquals(listOf(firstEvent, secondEvent), state.events.take(2).map { it.event?.id })
+        assertEquals(listOf(firstItem), state.events[0].items.map { it.id })
+        assertEquals(listOf(secondItem), state.events[1].items.map { it.id })
+        assertNull(state.events[2].event)
+        assertEquals(listOf(looseItem), state.events[2].items.map { it.id })
+    }
+
+    @Test
+    fun eventSummariesExposeScheduleTaskAndCompletedTaskCounts() {
+        val eventId = graph.events.create(event("Release"), NOW)
+        graph.items.create(item("Demo", eventId), NOW)
+        graph.items.create(item("Checklist", eventId).copy(type = ItemType.TASK), NOW)
+        graph.items.create(
+            item("Completed", eventId).copy(type = ItemType.TASK, done = true), NOW
+        )
+        graph.items.create(item("Note", eventId).copy(type = ItemType.MEMO), NOW)
+
+        viewModel.loadSchedule()
+        val group = awaitState().events.single()
+
+        assertEquals(1, group.scheduleCount)
+        assertEquals(2, group.taskCount)
+        assertEquals(1, group.taskDoneCount)
+        assertEquals(listOf("Demo", "Checklist", "Note"), group.items.map { it.title })
+    }
+
+    @Test
+    fun countsOnlyTodayCreateIgnoreAndUpdateAudits() {
+        graph.helper.writableDatabase.apply {
+            insertAudit(this, "ai_create", NOW)
+            insertAudit(this, "ai_create", NOW + 1)
+            insertAudit(this, "ai_ignore", NOW + 2)
+            insertAudit(this, "ai_update", NOW + 3)
+            insertAudit(this, "ai_undo", NOW + 4)
+            insertAudit(this, "ai_create", NOW - TimeUnit.DAYS.toMillis(1))
+        }
+
+        viewModel.loadSchedule()
+        val audit = awaitState().todayAudit
+
+        assertEquals(2, audit.createdCount)
+        assertEquals(1, audit.ignoredCount)
+        assertEquals(1, audit.updatedCount)
+    }
+
+    @Test
+    fun emptyDatabasePublishesEmptyState() {
+        viewModel.loadSchedule()
+        val state = awaitState()
+
+        assertEquals(emptyList<EventGroup>(), state.events)
+        assertEquals(true, state.isEmpty)
+        assertEquals(TodayAudit(), state.todayAudit)
+    }
+
+    @Test
+    fun uncategorizedItemsHaveOneNullEventGroup() {
+        val eventId = graph.events.create(event("Project"), NOW)
+        graph.items.create(item("Attached", eventId), NOW)
+        val first = graph.items.create(item("Loose one", null), NOW)
+        val second = graph.items.create(item("Loose two", null), NOW)
+
+        viewModel.loadSchedule()
+        val state = awaitState()
+
+        assertEquals(2, state.events.size)
+        val uncategorized = state.events.last()
+        assertNull(uncategorized.event)
+        assertEquals(listOf(first, second), uncategorized.items.map { it.id })
+        assertEquals(2, uncategorized.scheduleCount)
+        assertEquals(0, uncategorized.taskCount)
+        assertEquals(0, uncategorized.taskDoneCount)
+    }
+
+    private fun insertAudit(db: android.database.sqlite.SQLiteDatabase, action: String, at: Long) {
+        db.insertOrThrow(
+            "audit_log",
+            null,
+            ContentValues().apply {
+                put("action", action)
+                put("created_at", ScheduleTime.iso(at))
+            }
+        )
+    }
+
+    @Test
+    fun searchQueryFiltersItemsAndEmptyGroups() {
+        val eventId = graph.events.create(event("Trip"), NOW)
+        graph.items.create(item("Train ticket", eventId), NOW)
+        graph.items.create(item("Hotel", eventId), NOW)
+        graph.items.create(item("Grocery", null), NOW)
+
+        viewModel.search("hotel")
+
+        val state = awaitState()
+        assertEquals("hotel", state.searchQuery)
+        assertEquals(listOf("Hotel"), state.events.single().items.map { it.title })
+        assertEquals(false, state.isEmpty)
+    }
+
+    @Test
+    fun setDonePersistsCompletionOffTheUiDataPath() {
+        val id = graph.items.create(item("Finish", null).copy(type = ItemType.TASK), NOW)
+
+        viewModel.setDone(id, true)
+
+        awaitCondition { graph.items.get(id)?.done == true }
+    }
+
+    private fun awaitState(): ScheduleUiState {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var state = viewModel.uiState.value
+        while ((state == null || !state.loaded) && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+            state = viewModel.uiState.value
+        }
+        return requireNotNull(state) { "Schedule state was not published" }.also {
+            assertEquals("Schedule load did not finish", true, it.loaded)
+        }
+    }
+
+    private fun awaitCondition(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition() && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Condition was not met before timeout", true, condition())
+    }
+
+    private fun event(title: String) = Event(
+        id = 0L,
+        title = title,
+        category = null,
+        status = "active",
+        startAt = null,
+        endAt = null,
+        mergedFrom = null,
+        createdAt = ScheduleTime.iso(NOW),
+        updatedAt = null
+    )
+
+    private fun item(title: String, eventId: Long?) = Item(
+        id = 0L,
+        eventId = eventId,
+        type = ItemType.SCHEDULE,
+        title = title,
+        due = ScheduleTime.iso(FUTURE),
+        dueInferred = false,
+        dueRaw = null,
+        nextOccurrence = null,
+        rrule = null,
+        done = false,
+        content = null,
+        sourceItems = null,
+        mergedInto = null,
+        deletedAt = null,
+        sourceApp = null,
+        sourceSender = null,
+        importance = null,
+        aiCreated = false,
+        createdAt = ScheduleTime.iso(NOW),
+        updatedAt = null
+    )
+
+    private class FixedClock(private val time: Long) : Clock {
+        override fun now(): Long = time
+    }
+
+    private companion object {
+        val NOW: Long = Instant.parse("2026-11-29T04:00:00Z").toEpochMilli()
+        val FUTURE: Long = NOW + TimeUnit.DAYS.toMillis(1)
+    }
+}

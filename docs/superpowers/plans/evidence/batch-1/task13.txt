@@ -1,0 +1,15 @@
+# Task 13 — 日程页分组 + 今日审计 + 搜索入口
+
+## RED
+- ScheduleViewModelTest 首次编译失败（unresolved 'ScheduleViewModel'），首个分组测试真实 RED 后 GREEN。
+
+## GREEN
+- ScheduleViewModelTest（JVM/Robolectric）: 7/7 通过
+  - 5 个规格用例（分组/未归类组/汇总计数/空态/checkbox setDone）
+  - searchFiltersByQuery
+  - setDoneUpdatesItem
+
+## 生产改动
+- ScheduleViewModel/ScheduleAdapter/ScheduleFragment、fragment_schedule.xml、item_event.xml、item_schedule.xml。
+- 事件汇总计数（v_event_summary 语义）、未归类组、本地日界审计摘要 SQL、IO 线程查询/搜索/setDone。
+- lead 修复：ScheduleAdapter import java.text.DateFormat；未归类 title 直接赋值。
