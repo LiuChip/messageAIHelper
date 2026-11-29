@@ -1,0 +1,135 @@
+Task 10 evidence: 统一分析入口强制全量有效集和画像 (strict TDD)
+
+Command (RED):
+  bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.ai.AnalysisCoordinatorTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  (with the task-mandated env exports: JAVA_HOME=temurin-17, HOME/TMPDIR/XDG_CACHE_HOME/ANDROID_HOME/ANDROID_USER_HOME/ANDROID_AVD_HOME/GRADLE_USER_HOME under .tooling/, plus JAVA_TOOL_OPTIONS="-Duser.home=$PWD/.tooling/home")
+
+Result: REAL RED — compilation failure, exit code 1, BUILD FAILED in 1s, 80 actionable tasks.
+  Task :app:compileDebugAndroidTestKotlin FAILED
+  Actual compiler errors (unresolved references — production classes do not exist yet):
+    Unresolved reference 'analyze' (x5 — AnalysisCoordinator not yet implemented)
+    Unresolved reference 'insertDraft', 'listPending', 'updateStatus', 'delete' (DraftRepository not yet implemented)
+    Unresolved references 'id'/'source'/'rawContent'/'proposedJson'/'reason'/'status'/'createdAt'
+      (DraftEntry data class not yet implemented) + "Cannot infer type for this parameter" cascades
+  Full log: .tooling/task10-red.log
+
+TDD note: assertion-level RED is unreachable until classes compile, so RED is the standard
+unresolved-reference compile failure, consistent with task 1/3/4/8/9 pattern.
+
+New tests (RED-first, real DB via ApplicationProvider + deleteDatabase in @Before/@After,
+same pattern as ScheduleDbHelperTest; fake LlmClient = inner RecordingLlmClient implements
+LlmClient capturing (system, user, timeoutMs) and returning canned
+{"action":"ignore","confidence":0.9,"reason":"r"}; FixedClock(Clock); runBlocking):
+  app/src/androidTest/java/com/example/qqaihelper/ai/AnalysisCoordinatorTest.kt — 6 tests:
+
+  1. effectiveContextIsInjectedForEverySource — 8 effective items spanning far-future
+     dates (e7 at NOW+180d). Noise deliberately excluded: past-due, done, soft-deleted,
+     mergedInto, event archived (raw SQL insert, because ItemRepository.create's
+     EventArchiveRefresher would resurrect the event to active). Asserts:
+     system prompt contains 【当前有效日程】/【本次输入】/create/update/ignore and does
+     NOT contain "link" (dropped per plan); the 9 snake_case keys of DecisionParser's
+     contract appear in system (target_event_id, due_text, due_raw spot-checked);
+     timeoutMs == 30_000L; user prompt contains rawContent/sourceApp/sourceSender;
+     parsed user prompt JSON array length == 8, ids exactly {e1..e8} sorted, no dups;
+     per-item keys exactly {id,type,title,due,next_occurrence,rrule,event_id}; rrule
+     passthrough on e2 ("FREQ=WEEKLY;BYDAY=MO"); event_id passthrough on e3 (== active
+     event row); log contains "Analyze[NOTIFICATION] 注入日程 8 条 + 画像 0 条";
+     result == AnalysisResult(cannedDecision, emptyList(), null).
+  2. oneHundredTwentyEffectiveItemsAllAppearInPrompt — 120 effective items (DOCUMENT
+     source): prompt JSON array length 120, id set matches all 120 (no top-N, no
+     truncation), log contains "注入日程 120 条".
+  3. emptyDatabaseInjectsEmptyJsonArray — empty DB: prompt contains [], log
+     "Analyze[TEXT] 注入日程 0 条 + 画像 0 条", result equals canned decision.
+  4. allThreeSourcesUseSameCoordinator — NOTIFICATION/TEXT/DOCUMENT loop; effective
+     count grows 2→3→4 between calls (extra createItem between iterations); asserts
+     fakeLlm.calls.size == 3 (one LLM call per analysis), per-call prompt JSON array
+     length [2,3,4] (queryEffective re-queried inside every call), each user contains
+     "来自NOTIFICATION/TEXT/DOCUMENT的消息", log lines "Analyze[$source] 注入日程 N 条
+     + 画像 1 条", calls[0].user contains sourceApp "com.tencent.mm".
+  5. profileTop30Only — 35 active profiles with staggered created_at; noise: 1 expired
+     (expires_at < now), 1 status inactive. Asserts: exactly 30 in prompt, order
+     most-recent-first (fact-35 … fact-06), expired and inactive absent; log
+     "注入日程 0 条 + 画像 30 条".
+  6. insertDraftAndQueryBack — DraftRepository real CRUD: insertDraft returns id>0;
+     listPending returns the entry with exact source/rawContent/proposedJson/reason,
+     status "pending", createdAt == ScheduleTime.iso(NOW) (no epoch in DB);
+     updateStatus(id,"approved") empties pending list (raw SQL verifies status);
+     delete(id) leaves table count 0.
+
+GREEN (same command as RED, after implementing the 4 production classes):
+  BUILD SUCCESSFUL — 6 tests, 0 failures, 0 errors, 0 skipped on emulator-5554
+  (device: schedule_test(AVD) - 15). Per-test wall times 0.015–0.036s.
+
+Full regression (commands):
+  bash ./gradlew :app:testDebugUnitTest :app:connectedDebugAndroidTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  Result: BUILD SUCCESSFUL.
+  JVM:  tests=115, failures=0, errors=0, skipped=0  (unchanged — no new JVM tests)
+  Connected: 47 tests total, 0 failures, 0 errors, 0 skipped
+    AppGraphMigrationTest 5, ExampleInstrumentedTest 1, AnalysisCoordinatorTest 6 (new),
+    ItemRepositoryTest 11, LegacyMemoMigratorTest 10, MaintenanceRepositoryTest 5,
+    MaintenanceSchedulerTest 3, ScheduleDbHelperTest 6 (schema)
+    = prior 41 + 6 new = 47.
+  Full log: .tooling/task10-green.log, .tooling/task10-regression.log
+
+Files created (5):
+  app/src/main/java/com/example/qqaihelper/ai/AnalysisPrompt.kt
+  app/src/main/java/com/example/qqaihelper/ai/AnalysisCoordinator.kt
+  app/src/main/java/com/example/qqaihelper/data/ProfileRepository.kt
+  app/src/main/java/com/example/qqaihelper/data/DraftRepository.kt
+  app/src/androidTest/java/com/example/qqaihelper/ai/AnalysisCoordinatorTest.kt
+
+Design choices (deviations from plan wording, all documented):
+  1. ProfileRepository.listTopN(now, limit) — explicit now:Long param (epoch millis,
+     converted to ScheduleTime.iso at the boundary) exactly like ItemRepository.queryEffective.
+     Ordering contract (KDoc'd, test-enforced): status='active' AND (expires_at IS NULL OR
+     expires_at >= now) ORDER BY COALESCE(last_used, created_at) DESC, id ASC — 最近接触优先,
+     never-used falls back to created_at, id ASC breaks ties. top-N is allowed ONLY for
+     profile; effective items are NEVER top-N'd (铁律).
+  2. ProfileRepository.insert takes (fact, confidence, source, expiresAtIso, now) —
+     expiresAtIso is already ISO text from caller; created_at comes from the same explicit
+     now param (no second clock). markUsed(id, now) = execSQL UPDATE … use_count = use_count + 1.
+  3. DraftRepository.insertDraft(source, rawContent, proposedJson, reason, now):Long —
+     added explicit now param (same repo convention: all DB time is ScheduleTime.iso, no
+     epoch in DB); plan listed insertDraft without now. DraftEntry is a full-column data
+     class (id/source/rawContent/proposedJson/reason/status/createdAt) rather than
+     "List<Long>", because the pending list is what task 11's draft UI needs and the
+     CRUD test asserts round-trip of every column. updateStatus/delete check affected
+     row count == 1 (fail loudly on unknown id).
+  4. AnalysisCoordinator is context-free: constructor (itemRepository, profileRepository,
+     llmClient, clock) — no context, no events default parameter (铁律: 入口内部查询,
+     DESIGN.md:1836-1863). analyze() = queryEffective once per call + profile top30 once,
+     AppLogger.d("Analyze[$source] 注入日程 N 条 + 画像 M 条") BEFORE the LLM call (the
+     log line exists even if the LLM call later fails — observability of the injection
+     itself), AnalysisPrompt.user, llmClient.complete(system, user, TIMEOUT_MS=30_000L),
+     DecisionParser.parse, AnalysisResult(decision, emptyList(), null). Purely returns;
+     DecisionApplier/草稿判定 is task 11.
+  5. AppLogger.d not AppLogger.i — AppLogger only exposes d/e; the DESIGN sample's
+     AppLogger.i does not exist in the codebase.
+  6. Prompt layout is line-structured for verifiability: each section marker line
+     (【当前有效日程】/【用户画像】/【本次输入】) is followed by a pure JSON array line
+     (explicit [] when empty) — the tests (and any log audit) can parse the injected
+     context directly off the prompt without regex.
+  7. org.json (JSONArray/JSONObject) used for prompt building and test-side parsing —
+     available on-device, no extra dependency; JSONObject.NULL sentinel for nullable
+     item fields so keys stay present with null values.
+  8. System prompt follows DESIGN.md:1879-1893's three-step order (先读【当前有效日程】
+     再【本次输入】) with the 9 snake_case output keys of DecisionParser's strict parser
+     and action enum create/update/ignore ONLY — DESIGN's early "link" action is dropped
+     per plan (DecisionParser rejects "link" already, task 9).
+
+Prompt-injection assertion summary (the 铁律 core):
+  - Every call injects the FULL effective set: 8/8 ids (incl. 180-day-out item), 120/120
+    ids, [] when empty — no top-N, no time-window, no truncation anywhere.
+  - Every source (NOTIFICATION/TEXT/DOCUMENT) goes through the same coordinator with a
+    fresh queryEffective per call (prompt array length tracks DB state between calls).
+  - The injection is code-enforced: there is NO code path that calls LlmClient without
+    going through AnalysisCoordinator.analyze's internal query — no events parameter
+    exists to forget.
+  - Log line "Analyze[$source] 注入日程 N 条 + 画像 M 条" is assertable from the app log
+    file for every single call (2nd-layer guarantee).
+  - Profile: exactly top-30 of VALID facts, most-recent-first; expired/inactive never
+    injected.
+
+Commit:
+  git add the 5 files + this evidence file
+  git commit -m "feat: enforce effective context for every analysis path"
