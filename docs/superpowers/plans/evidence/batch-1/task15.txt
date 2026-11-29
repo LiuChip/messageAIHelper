@@ -1,0 +1,28 @@
+# Task 15 — 应用选择四 P0 bug 修复 + 批1验收文档
+
+## RED
+- AppPickerDialogTest 首次编译失败（unresolved 'AppPickerDialog' 等），RED 日志已记录（子代理）。
+- lead 修复真实测试缺陷：Robolectric ApplicationInfo.loadLabel 需 PackageManager —— 改用
+  ApplicationInfo.nonLocalizedLabel（loadLabel 第一优先级，真机行为一致）。
+
+## GREEN
+- AppPickerDialogTest（JVM/Robolectric）: 8/8 通过
+  - sameNameAppsShowLabelAndPackageOnTwoRows
+  - searchFiltersByLabelOrPackage
+  - checkedStateSurvivesFilterChanges
+  - systemAppsHiddenByDefault
+  - togglingSwitchShowsSystemApps
+  - filterRuleCandidatesShowPackageName
+  - excludesSelfPackage
+  - saveProducesSortedDeduplicatedPackages
+
+## 四个 P0 bug 修复对照
+1. 应用选择不可搜索 → etSearch + TextWatcher 过滤
+2. 不显示包名 → 两行 label + package
+3. 过滤对话框不显示包名 → FILTER_RULE_CANDIDATES 模式复用同一组件
+4. FLAG_SYSTEM 漏厂商预装 → Switch「显示系统应用」，默认隐藏可切换
+
+## 生产改动
+- ui/AppPickerDialog.kt、ui/AppPickerAdapter.kt、dialog_app_picker.xml、item_app_choice.xml
+- MainActivity.kt 改用新组件（移除旧 FLAG_SYSTEM==0 硬过滤）
+- delivery.md 批1交付文档
