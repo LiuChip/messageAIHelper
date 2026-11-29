@@ -14,9 +14,9 @@
 | 9 | 严格决策解析 + OpenAI 兼容 LLM 客户端 | ✅ 完成 | `2f630f5` + `d8f81ff` | 25+10 测试，全量 112 通过；审查修复 1M+2L |
 | 10 | 统一分析入口（全量有效集 + 画像 Top30） | ✅ 完成 | `ec998bf` + `83a4981` | 6+1 仪器测试，全量 47+115 通过 |
 | 11 | DecisionApplier 代码侧判定 + 冲突检测 | ✅ 完成 | `d81fb55` + `363f338` | 16+6 仪器测试；审查修复 1 Major + 3 Minor |
-| 12 | 文字录入端到端 + 通知接真实协调器 | ✅ 完成 | 见 git log | lead 接手收尾：DeferredLlmClient 推迟解析 + Ignored 终态；4 instrumented 测试 |
-| 13 | 事件分组日程页 + 今日审计 + 搜索入口 | ✅ 完成 | 见 git log | lead 修复 DateFormat import；7 JVM 测试 |
-| 14 | AlarmManager 本地提醒 + AI 一键撤销 | ✅ 完成 | 见 git log | 5 + 4 instrumented 测试；PendingIntent/ inTransaction 已修 |
+| 12 | 文字录入端到端 + 通知接真实协调器 | ✅ 完成 | `66aaeb4` | lead 接手收尾：DeferredLlmClient 推迟解析 + Ignored 终态；4 instrumented 测试 |
+| 13 | 事件分组日程页 + 今日审计 + 搜索入口 | ✅ 完成 | `bb0dba9` | lead 修复 DateFormat import；7 JVM 测试 |
+| 14 | AlarmManager 本地提醒 + AI 一键撤销 | ✅ 完成 | `5d9971f` | 5 + 4 instrumented 测试；PendingIntent/ inTransaction 已修 |
 | 15 | 应用选择四 bug + 批 1 交付汇总 | ✅ 本次完成 | 见末尾 | 8 个 Robolectric 测试覆盖 4 个 P0 bug |
 
 ---
@@ -121,4 +121,7 @@ bash ./gradlew :app:assembleDebug :app:lintDebug \
 
 ## 提交记录
 
-- 任务 15：`fix: complete searchable app picker and batch one delivery`（SHA 见 git log）
+- 任务 12：`66aaeb4` feat: wire text input and notifications to analysis coordinator
+- 任务 13：`bb0dba9` feat: group schedule page by event with audit and search
+- 任务 14：`5d9971f` feat: add alarm reminders and one-tap AI undo
+- 任务 15：`6e519f3` feat: complete searchable app picker and batch one delivery
