@@ -29,19 +29,25 @@ data class ProfileFact(
  */
 class ProfileRepository(private val helper: SQLiteOpenHelper) {
 
-    /** 新建画像事实，返回 rowId；状态默认 active，created_at 取 [now]。 */
+    /**
+     * 新建画像事实，返回 rowId；状态默认 active，created_at 取 [now]。
+     *
+     * @param expiresAt 过期时刻（epoch milliseconds，边界转 ISO）；null = 永不过期。
+     * 传 epoch 而非预格式化 ISO 文本，保证与 [ScheduleTime.iso] 的定宽格式一致，
+     * 避免 Lexical 比较被非定宽时间串破坏。
+     */
     fun insert(
         fact: String,
         confidence: Double,
         source: String?,
-        expiresAtIso: String?,
+        expiresAt: Long?,
         now: Long
     ): Long {
         val values = ContentValues().apply {
             put("fact", fact)
             put("confidence", confidence)
             put("source", source)
-            put("expires_at", expiresAtIso)
+            put("expires_at", expiresAt?.let { ScheduleTime.iso(it) })
             put("created_at", ScheduleTime.iso(now))
         }
         return helper.writableDatabase.insertOrThrow("profile", null, values)

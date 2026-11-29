@@ -279,6 +279,26 @@ class AnalysisCoordinatorTest {
         assertTrue(logText().contains("注入日程 0 条 + 画像 30 条"))
     }
 
+    @Test
+    fun markUsedPromotesFactToFrontOfTopN() {
+        // 排序契约的另一支：COALESCE(last_used, created_at) —— 最近使用过的
+        // 事实必须越过只按 created_at 排序的更晚事实，跳到队首。
+        for (i in 1..3) {
+            insertProfile("fact-%02d".format(i), createdAt = NOW - (4 - i) * MINUTE)
+        }
+        // fact-01 最旧，但把它标记为「刚使用」→ 应排第一。
+        profiles.markUsed(1, NOW)
+
+        runBlocking {
+            coordinator.analyze(request(source = InputSource.TEXT, rawContent = "随手记"))
+        }
+
+        val array = profileArray(fakeLlm.calls.single().user)
+        assertEquals(3, array.length())
+        val facts = (0 until array.length()).map { array.getJSONObject(it).getString("fact") }
+        assertEquals(listOf("fact-01", "fact-03", "fact-02"), facts)
+    }
+
     // ==================== DraftRepository 最小 CRUD（供任务 11 使用） ====================
 
     @Test
@@ -331,7 +351,8 @@ class AnalysisCoordinatorTest {
 
     /** 捕获 system/user/timeout 的假 LLM，返回可解析的合法决策 JSON。 */
     private class RecordingLlmClient(private val reply: String) : LlmClient {
-        val calls = mutableListOf<LlmCall>()
+        // 同步容器：当前测试全为 runBlocking 串行，但未来并发调用者测试不会静默丢记录。
+        val calls = java.util.Collections.synchronizedList(mutableListOf<LlmCall>())
         override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
             calls += LlmCall(system, user, timeoutMs)
             return reply
@@ -419,7 +440,7 @@ class AnalysisCoordinatorTest {
         fact = fact,
         confidence = 0.9,
         source = "test",
-        expiresAtIso = expiresAt?.let { ScheduleTime.iso(it) },
+        expiresAt = expiresAt,
         now = createdAt
     )
 

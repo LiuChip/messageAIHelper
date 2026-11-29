@@ -133,3 +133,11 @@ Prompt-injection assertion summary (the 铁律 core):
 Commit:
   git add the 5 files + this evidence file
   git commit -m "feat: enforce effective context for every analysis path"
+
+## 审查修复（lead，质量审查 1 Major + 3 落实 Minor）
+- Major#1：AnalysisCoordinator.analyze 主体包 withContext(Dispatchers.IO)（Main 调用方不再阻塞 SQLite/日志落盘）；KDoc 补失败契约（LlmException/DecisionParseException 向上传播）与线程契约；token 估算更正为 ~4–5k（120 条紧凑 JSON ≈14–15KB）。
+- Minor#3：ProfileRepository.insert 改收 expiresAt:Long?（epoch，边界转 ISO），杜绝非定宽 ISO 文本破坏 expires_at Lexical 比较。
+- Minor#4：新增 markUsedPromotesFactToFrontOfTopN（markUsed 后最旧事实跳队首 [fact-01, fact-03, fact-02]），钉死 last_used 排序支。
+- Minor#5：RecordingLlmClient.calls 改 Collections.synchronizedList。
+- Minor#6/#2：异常路径测试与 @throws 文档化延后至任务 11（DecisionApplier 即同一 seam）。
+- 验证：AnalysisCoordinatorTest 7/7；全量 connected 96 + JVM 105（16+1+22+13+8+27+11+10+7）0 失败（首跑 3 个 Robolectric classMethod 失败为已知 user.home 坑，按流程带 JAVA_TOOL_OPTIONS + 停 daemon 重跑通过；.tooling/task10-reviewfix.log / task10-reviewfix-full2.log）。
