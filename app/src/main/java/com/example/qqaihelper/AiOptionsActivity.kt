@@ -43,6 +43,16 @@ import kotlinx.coroutines.withContext
 class AiOptionsActivity : BaseActivity() {
 
     companion object {
+        /**
+         * 统一偏好文件名（MainActivity/QQNotificationListener/AiOptionsActivity 现网共用）。
+         * 任务 9：把云端 API 配置键暴露为常量，供 ai 层（OpenAiCompatibleClient.from）
+         * 读取，不在各调用方复制 key 字符串。仅新增常量，无行为变更。
+         */
+        const val PREFS_NAME = "app_settings"
+        const val KEY_API_URL = "api_url"
+        const val KEY_API_KEY = "api_key"
+        const val KEY_MODEL_NAME = "model_name"
+
         const val KEY_LOCAL_MODEL_ENABLED = "local_model_enabled"
         const val KEY_LOCAL_MODEL_PORT = "local_model_port"
         const val KEY_SCHEDULE_MODE = "schedule_mode"

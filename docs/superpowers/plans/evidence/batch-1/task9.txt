@@ -1,0 +1,104 @@
+Task 9 RED evidence: strict decision parsing and OpenAI-compatible LLM client
+
+Command (RED):
+  bash ./gradlew :app:testDebugUnitTest --tests "*DecisionParser*" --tests "*OpenAiCompatibleClient*" --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  (with the task-mandated env exports: JAVA_HOME=temurin-17, HOME/TMPDIR/XDG_CACHE_HOME/ANDROID_HOME/ANDROID_USER_HOME/ANDROID_AVD_HOME/GRADLE_USER_HOME under .tooling/, plus JAVA_TOOL_OPTIONS="-Duser.home=$PWD/.tooling/home")
+
+Result: REAL RED — compilation failure, exit code 1, BUILD FAILED in 7s, 43 actionable tasks.
+  Task :app:compileDebugUnitTestKotlin FAILED
+
+Actual compiler errors (23 error lines — unresolved references, production classes do not exist yet):
+  Unresolved reference 'DecisionParser' (x2), 'DecisionParseException' (x1)   — DecisionParserTest.kt
+  Unresolved reference 'OpenAiCompatibleClient' (x4), 'LlmException' (x3)      — OpenAiCompatibleClientTest.kt
+  Unresolved reference 'PREFS_NAME' (x1), 'KEY_API_URL' (x1), 'KEY_API_KEY' (x1), 'KEY_MODEL_NAME' (x1) — AiOptionsActivity companion constants not yet exposed
+  Unresolved reference 'message' (x9) — cascade of the above (typed exceptions unknown, so .message unresolved)
+  Full log: .tooling/task9-red.log
+
+TDD note: assertion-level RED is unreachable until classes compile, so RED is the standard
+unresolved-reference compile failure, consistent with task 1/3/4/8 pattern.
+
+New test dependency (test infrastructure, recorded as required):
+  app/build.gradle.kts: testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+  — mockwebserver was NOT present in build.gradle.kts; version matched to the existing
+  implementation("com.squareup.okhttp3:okhttp:4.12.0"). JVM tests use MockWebServer; no real network.
+
+New tests (RED, committed before implementation):
+  app/src/test/java/com/example/qqaihelper/ai/DecisionParserTest.kt — Robolectric @Config(sdk=[35]), 25 tests:
+    Accept: full create with all payload fields; minimal ignore (required-only); update with target_event_id+payload;
+    due_raw verbatim passthrough; confidence inclusive bounds 0.0/1.0; all three action values.
+    Reject: malformed JSON; Markdown fence; extra text after object; non-object root (array); empty input;
+    unknown action "link"; uppercase "CREATE"; unknown field "note"; missing action/confidence/reason;
+    non-numeric confidence "high"; confidence 1.5 / -0.1; target_event_id 12.5 / "123" (string);
+    unknown type "event"; non-string title (123); non-string reason (42).
+    Rejections assert DecisionParseException (typed), several assert the offending field/value name in the message.
+  app/src/test/java/com/example/qqaihelper/ai/OpenAiCompatibleClientTest.kt — Robolectric @Config(sdk=[35]) + MockWebServer, 10 tests:
+    1. postsCorrectPathHeadersAndOpenAiPayload — path /v1/chat/completions, Authorization "Bearer sk-test-key-123",
+       Content-Type application/json, body: model + messages[system,user] (exact strings) + temperature 0.3
+    2. returnsOnlyContentFromFullOpenAiResponseEnvelope — content extracted from full OpenAI envelope
+    3. factoryBuildsCloudClientFromStoredPreferencesConfig — OpenAiCompatibleClient.from(context) reads
+       "app_settings" prefs (local_model_enabled=false, api_url/api_key/model_name) and hits the mock server
+       with correct Bearer/model
+    4. http401SurfacesLlmException (message contains 401, no key leak)
+    5. http500SurfacesLlmException (message contains 500, no key leak)
+    6. timeoutSurfacesLlmExceptionBeforeDelayedServerResponds — callTimeout 300ms cuts off a 1500ms-delayed
+       server body, elapsed < 1400ms, LlmException
+    7. emptyChoicesSurfacesLlmException
+    8. malformedResponseBodySurfacesLlmException ("not-json at all")
+    9. networkFailureSurfacesLlmException (server shutdown then call)
+    10. missingContentInMessageSurfacesLlmException
+    All failure tests assert the API key never appears in the exception message (REVIEW: 密钥日志不打印 key).
+
+Design choices (documented, per task requirement):
+  1. Failure surface = typed exceptions, not sealed result:
+     - LlmException (transport layer: HTTP non-2xx, timeout, IO, malformed response, incomplete config);
+     - DecisionParseException (parse layer: structure violations).
+     Rationale: DESIGN's complete() contract returns plain String; coordinator (task 10) catches in coroutines;
+       one controlled failure type per layer keeps auditing and fallback-to-human-draft explicit.
+  2. Decision JSON keys: DESIGN.md:2500-2508 pins only action/target_event_id/confidence/reason (snake_case).
+     The update payload minimal set (design-notes §6.3: title/dueText/type/content/dueRaw Kotlin fields) is exposed
+     as snake_case JSON keys title/due_text/type/content/due_raw, following DESIGN's own snake_case convention.
+     Unknown keys are rejected (strict whitelist). FOLLOW-UP for task 10: AnalysisPrompt must instruct the LLM
+     to emit exactly these key names.
+  3. Parser is structure-only: no confidence<0.7 / missing-target / past-time / overlap enforcement here
+     (DESIGN.md:2511-2518 repository-side rules land in later tasks). Action values are lowercase-exact;
+     "link" rejected (not in final contract per design-notes §6.3).
+  4. OpenAiCompatibleClient reuses the existing QQNotificationListener payload shape: messages[system,user],
+     temperature 0.3, Authorization Bearer, HTTP/1.1-only client; api_url is treated as the FULL endpoint URL
+     (existing behavior — user config stores the complete chat/completions address).
+  5. Factory OpenAiCompatibleClient.from(context): local_model_enabled=true → LocalLlmManager.localEndpoint(port)
+     + "sk-local" + plugin.id (startServer ensured), else api_url/api_key/model_name from SharedPreferences
+     "app_settings" via newly exposed AiOptionsActivity constants; incomplete config → LlmException.
+     Local path is not unit-tested here (needs plugin runtime); task 12 wires and integration-tests it.
+
+GREEN changes (minimal implementation):
+  - app/src/main/java/com/example/qqaihelper/ai/LlmClient.kt (new): LlmException + suspend interface
+    complete(system, user, timeoutMs): String
+  - app/src/main/java/com/example/qqaihelper/ai/OpenAiCompatibleClient.kt (new): OkHttp POST, per-call
+    callTimeout via client.newBuilder() (shared pools), content extraction from choices[0].message.content,
+    InterruptedIOException→timeout LlmException, IOException→transport LlmException; companion factory from(context)
+  - app/src/main/java/com/example/qqaihelper/ai/DecisionParser.kt (new): JSONTokener single-object check +
+    trailing-text check (nextClean), key whitelist, typed field validators, maps to existing
+    com.example.qqaihelper.data.Decision (Action/ItemType reused — no duplication)
+  - app/src/main/java/com/example/qqaihelper/AiOptionsActivity.kt (modified, minimal): added constants only
+    PREFS_NAME="app_settings", KEY_API_URL="api_url", KEY_API_KEY="api_key", KEY_MODEL_NAME="model_name";
+    zero behavior change; no other files touched
+
+GREEN verification command:
+  bash ./gradlew :app:testDebugUnitTest --tests "*DecisionParser*" --tests "*OpenAiCompatibleClient*" --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  (same .tooling env exports + JAVA_TOOL_OPTIONS user.home redirect)
+
+GREEN result: exit code 0, BUILD SUCCESSFUL in 12s
+  DecisionParserTest:        tests=25 failures=0 errors=0 skipped=0 time=3.814s
+  OpenAiCompatibleClientTest: tests=10 failures=0 errors=0 skipped=0 time=1.775s
+  (35/35 green)
+  Full log: .tooling/task9-green.log
+
+FULL regression (no filter, proves the whole suite + build):
+  bash ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain -Dkotlin.compiler.execution.strategy=in-process
+  Result: exit code 0, BUILD SUCCESSFUL in 8s; :app:testDebugUnitTest re-executed (all 9 test-result XMLs
+  refreshed — AiReplyParserTest, ExampleUnitTest, MemoParserTest, MessageFilterTest, ScheduleWindowTest,
+  DecisionParserTest, OpenAiCompatibleClientTest, RecurrenceCalculatorTest, HomeNavigationTest).
+  Aggregate: tests=112 skipped=0 failures=0 errors=0. :app:assembleDebug BUILD SUCCESSFUL (apk produced).
+  Full log: .tooling/task9-full.log
+
+Emulator note: emulator-5554 (API35) left untouched (no install/start/stop), per task constraints.
