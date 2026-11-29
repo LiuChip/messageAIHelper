@@ -2,6 +2,10 @@ package com.example.qqaihelper.data
 
 import android.content.Context
 import com.example.qqaihelper.AppLogger
+import com.example.qqaihelper.ai.AnalysisCoordinator
+import com.example.qqaihelper.ai.DecisionApplier
+import com.example.qqaihelper.ai.DeferredLlmClient
+import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -33,6 +37,22 @@ class AppGraph(
 
     val items: ItemRepository = ItemRepository(helper)
     val events: EventRepository = EventRepository(helper)
+    private val profiles: ProfileRepository = ProfileRepository(helper)
+    private val drafts: DraftRepository = DraftRepository(helper)
+
+    /** 延迟到第一次分析才读取 AI 配置，冷启动和无配置测试不触网。 */
+    val analysisCoordinator: AnalysisCoordinator by lazy {
+        AnalysisCoordinator(
+            items, profiles,
+            // 从组合根构造 ViewModel 时不触发配置解析：未配置 API 的
+            // 新装机也能打开录入页，错误推迟到真正点「分析」时才呈现。
+            DeferredLlmClient { OpenAiCompatibleClient.from(appContext) },
+            clock
+        )
+    }
+    val decisionApplier: DecisionApplier by lazy {
+        DecisionApplier(items, events, drafts, helper, clock)
+    }
 
     private val coldStartMutex = Mutex()
     private val coldStartDone = AtomicBoolean(false)

@@ -94,7 +94,7 @@ class HomeActivity : BaseActivity() {
         else -> ScheduleFragment()
     }
 
-    private companion object {
+    companion object {
         private const val KEY_SELECTED_TAB = "home_selected_tab"
 
         /**

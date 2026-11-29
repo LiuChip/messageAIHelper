@@ -1,0 +1,21 @@
+# Task 12 — 文字录入端到端 + 通知接真实协调器
+
+## RED
+- TextInputIntegrationTest 首次编译失败（unresolved 'InputViewModel'/'AppGraph.analysisCoordinator'），见任务分派记录。
+- 真实缺陷（GREEN 前测试抓出）：
+  1. 未配置 API 时 ViewModel 构造崩溃 → DeferredLlmClient 推迟解析（修后 HomeNavigationTest 同根因恢复）。
+  2. ignore 决策映射到 Idle，终态不可观察 → 新增 AnalysisState.Ignored。
+  3. 假 LLM 回复缺必填 reason 字段 → Error(缺少必填字段 reason)（测试夹具缺陷，非生产缺陷）。
+
+## GREEN
+- TextInputIntegrationTest（instrumented, API35 emulator-5554）: 4/4 通过
+  - confidentTextDecisionCreatesItemThroughViewModel
+  - ignoredTextDecisionSurfacesIgnoredState
+  - lowConfidenceDecisionCreatesDraftOnly
+  - emptyTextIsRejectedWithoutAnalysis
+
+## 生产改动
+- QQNotificationListener.kt 重写：analyzeMessage → AppGraph.analysisCoordinator + decisionApplier，重试 3 次 delay 5s；删除旧 OkHttp 直连/prompt/memo/系统日历写入死代码；保留权限/白名单/10s 去重/关键词过滤/Webhook/本地模型生命周期。
+- AppGraph.kt：analysisCoordinator/decisionApplier lazy；client 经 DeferredLlmClient 包装。
+- InputViewModel/InputFragment/fragment_input.xml：文字录入 UI。
+- HomeActivity.kt：companion 可见性（BootReceiver/ReminderReceiver/InputFragment 共用 graphFor）。

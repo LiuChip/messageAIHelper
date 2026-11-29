@@ -2,18 +2,26 @@
 <resources>
     <string name="app_name">messageAIHelper</string>
 
-    <!-- ================ 主页 ================ -->
-    <string name="home_title">messageAIHelper</string>
-    <string name="home_memo">备忘录</string>
-    <string name="home_log">运行日志</string>
-    <string name="home_settings_cd">设置</string>
-
     <!-- ================ 四栏导航（任务 8） ================ -->
     <string name="tab_schedule">日程</string>
     <string name="tab_input">录入</string>
     <string name="tab_tools">工具</string>
     <string name="tab_settings">设置</string>
     <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>
+    <string name="schedule_search_hint">搜索日程</string>
+    <string name="schedule_organize_batch3">整理（批3可用）</string>
+    <string name="schedule_empty">暂无日程</string>
+    <string name="schedule_today_audit">今日新增 %1$d 条 · 忽略 %2$d 条 · 修改 %3$d 条</string>
+    <string name="schedule_today_audit_zero">今日新增 0 条 · 忽略 0 条 · 修改 0 条</string>
+    <string name="schedule_uncategorized">未归类</string>
+    <string name="schedule_event_active">进行中</string>
+    <string name="schedule_event_archived">已归档</string>
+    <string name="schedule_event_summary">%1$d 个日程 · %2$d 个任务（已完成 %3$d）</string>
+    <string name="schedule_type_schedule">日程</string>
+    <string name="schedule_type_task">任务</string>
+    <string name="schedule_type_memo">备忘</string>
+    <string name="schedule_due_inferred">时间待确认</string>
+    <string name="schedule_task_done">任务完成</string>
     <string name="input_placeholder">录入页（占位）—— 批 1 任务 12 接入文字录入与统一分析</string>
     <string name="tools_placeholder">工具页（占位）—— 批 5 任务 35 接入 Python 工具目录</string>
     <string name="settings_placeholder">设置页（占位）—— 后续批次接入规则/画像/备份</string>
