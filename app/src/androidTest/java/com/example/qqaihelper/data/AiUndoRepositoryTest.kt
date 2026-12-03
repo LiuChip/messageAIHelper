@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.qqaihelper.ai.DecisionApplier
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -90,6 +91,93 @@ class AiUndoRepositoryTest {
         assertEquals(3L, count("SELECT COUNT(*) FROM audit_log WHERE action = 'ai_undo'"))
     }
 
+    @Test
+    fun productionCreateWritesUndoableBatchAndSyncsReminderBeforeUndo() {
+        val synced = mutableListOf<Item>()
+        val applier = DecisionApplier(
+            items(), EventRepository(helper), DraftRepository(helper), helper,
+            FixedClock(NOW), reminderSync = synced::add
+        )
+        val request = AnalysisRequest(
+            InputSource.TEXT, "明天上午提交材料", null, null, null
+        )
+        val decision = Decision(
+            Action.CREATE, null, 0.95, "明确待办", "提交材料",
+            ScheduleTime.iso(NOW + DAY), ItemType.TASK, null, null
+        )
+
+        val result = applier.apply(request, decision, emptyList())
+
+        assertEquals(1, result.itemIds.size)
+        assertEquals(result.itemIds, synced.map { it.id })
+        assertEquals(1L, count("SELECT COUNT(*) FROM change_transaction WHERE status = 'applied'"))
+        assertEquals(1L, count(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'ai_create' AND transaction_id IS NOT NULL"
+        ))
+        assertEquals(1, repository.undoLatestBatch())
+        assertNotNull(items().get(result.itemIds.single())?.deletedAt)
+        assertEquals(0, repository.undoLatestBatch())
+    }
+
+    @Test
+    fun emptyAnalysisBatchDoesNotBlockPreviousCreation() {
+        val clock = MutableClock(NOW)
+        val applier = DecisionApplier(
+            items(), EventRepository(helper), DraftRepository(helper), helper, clock
+        )
+        val createdId = applier.apply(request(), decision(), emptyList()).itemIds.single()
+        clock.value = NOW + 1_000
+        applier.apply(request(), decision(action = Action.IGNORE), emptyList())
+
+        assertEquals(1, repository.undoLatestBatch())
+        assertNotNull(items().get(createdId)?.deletedAt)
+    }
+
+    @Test
+    fun updateAndDowngradeUndoByExactTransactionAtSameTimestamp() {
+        val applier = newApplier()
+        val createdId = applier.apply(request(), decision(title = "普通创建"), emptyList()).itemIds.single()
+        val eventId = db.insertOrThrow("event", null, ContentValues().apply {
+            put("title", "更新目标")
+            put("status", "active")
+            put("created_at", ScheduleTime.iso(NOW))
+        })
+        val updatedId = applier.apply(
+            request(), decision(Action.UPDATE, eventId, "合法更新"), emptyList()
+        ).itemIds.single()
+        val downgradeId = applier.apply(
+            request(), decision(Action.UPDATE, 999_999L, "目标不存在降级"), emptyList()
+        ).itemIds.single()
+
+        assertEquals(1, repository.undoLatestBatch())
+        assertNotNull(items().get(downgradeId)?.deletedAt)
+        assertEquals(null, items().get(updatedId)?.deletedAt)
+        assertEquals(null, items().get(createdId)?.deletedAt)
+
+        assertEquals(1, repository.undoLatestBatch())
+        assertNotNull(items().get(updatedId)?.deletedAt)
+        assertEquals(null, items().get(createdId)?.deletedAt)
+        assertEquals("archived", eventStatus(eventId))
+
+        assertEquals(1, repository.undoLatestBatch())
+        assertNotNull(items().get(createdId)?.deletedAt)
+    }
+
+    private fun newApplier() = DecisionApplier(
+        items(), EventRepository(helper), DraftRepository(helper), helper, FixedClock(NOW)
+    )
+
+    private fun request() = AnalysisRequest(InputSource.TEXT, "测试原文", null, null, null)
+
+    private fun decision(
+        action: Action = Action.CREATE,
+        targetEventId: Long? = null,
+        title: String = "AI 创建"
+    ) = Decision(
+        action, targetEventId, 0.95, "测试决策", title,
+        ScheduleTime.iso(NOW + DAY), ItemType.TASK, null, null
+    )
+
     private fun createTransaction(id: String, createdAt: Long) {
         db.insertOrThrow("change_transaction", null, ContentValues().apply {
             put("id", id)
@@ -124,11 +212,19 @@ class AiUndoRepositoryTest {
 
     private fun items(): ItemRepository = ItemRepository(helper)
 
+    private fun eventStatus(id: Long): String = db.rawQuery(
+        "SELECT status FROM event WHERE id = ?", arrayOf(id.toString())
+    ).use { it.moveToFirst(); it.getString(0) }
+
     private fun count(sql: String, vararg args: Any): Long =
         db.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use {
             it.moveToFirst()
             it.getLong(0)
         }
+
+    private class MutableClock(var value: Long) : Clock {
+        override fun now(): Long = value
+    }
 
     private class FixedClock(private val now: Long) : Clock {
         override fun now(): Long = now

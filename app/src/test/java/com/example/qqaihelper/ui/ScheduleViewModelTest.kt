@@ -3,6 +3,7 @@ package com.example.qqaihelper.ui
 import android.content.ContentValues
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.Event
@@ -14,6 +15,7 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -187,6 +189,36 @@ class ScheduleViewModelTest {
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("Condition was not met before timeout", true, condition())
+    }
+
+    @Test
+    fun undoLatestAiBatchDeletesCreatedItemAndPublishesEvent() {
+        val applier = com.example.qqaihelper.ai.DecisionApplier(
+            graph.items, graph.events, com.example.qqaihelper.data.DraftRepository(graph.helper), graph.helper, FixedClock(NOW)
+        )
+        val itemId = applier.apply(
+            com.example.qqaihelper.data.AnalysisRequest(
+                com.example.qqaihelper.data.InputSource.TEXT, "测试", null, null, null
+            ),
+            com.example.qqaihelper.data.Decision(
+                com.example.qqaihelper.data.Action.CREATE, null, 0.95, "测试", "撤销",
+                ScheduleTime.iso(FUTURE), ItemType.TASK, null, null
+            ),
+            emptyList()
+        ).itemIds.single()
+        val repository = AiUndoRepository(context, graph.helper, FixedClock(NOW))
+        val model = ScheduleViewModel(graph, repository)
+        var event: UndoEvent? = null
+        model.undoEvent.observeForever { event = it }
+
+        model.undoLatestAiBatch()
+
+        awaitCondition { event?.undoneCount == 1 }
+        assertEquals(1, event?.undoneCount)
+        assertNotNull(graph.items.get(itemId)?.deletedAt)
+        model.consumeUndoEvent()
+        awaitCondition { model.undoEvent.value == null }
+        assertNull(model.undoEvent.value)
     }
 
     private fun event(title: String) = Event(

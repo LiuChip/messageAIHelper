@@ -22,6 +22,9 @@
     <string name="schedule_type_memo">Memo</string>
     <string name="schedule_due_inferred">Time to confirm</string>
     <string name="schedule_task_done">Task completed</string>
+    <string name="schedule_undo_ai">Undo AI</string>
+    <string name="schedule_undo_ai_done">Undid %1$d AI-created item(s)</string>
+    <string name="schedule_undo_ai_none">No AI items to undo</string>
     <string name="input_placeholder">Input (placeholder) — text input and unified analysis land in Task 12</string>
     <string name="tools_placeholder">Tools (placeholder) — Python tool catalog lands in Task 35</string>
     <string name="settings_placeholder">Settings (placeholder) — rules/profiles/backup land in later batches</string>

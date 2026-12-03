@@ -22,6 +22,9 @@
     <string name="schedule_type_memo">备忘</string>
     <string name="schedule_due_inferred">时间待确认</string>
     <string name="schedule_task_done">任务完成</string>
+    <string name="schedule_undo_ai">撤销AI</string>
+    <string name="schedule_undo_ai_done">已撤销 %1$d 条 AI 创建的条目</string>
+    <string name="schedule_undo_ai_none">没有可撤销的 AI 条目</string>
     <string name="input_placeholder">录入页（占位）—— 批 1 任务 12 接入文字录入与统一分析</string>
     <string name="tools_placeholder">工具页（占位）—— 批 5 任务 35 接入 Python 工具目录</string>
     <string name="settings_placeholder">设置页（占位）—— 后续批次接入规则/画像/备份</string>

@@ -3,7 +3,7 @@ package com.example.qqaihelper.reminder
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
 
@@ -16,7 +16,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val result = goAsync()
         Thread {
             try {
-                val item = AppGraph(context).items.get(
+                val item = HomeActivity.graphFor(context).items.get(
                     intent.getLongExtra(ReminderScheduler.EXTRA_ITEM_ID, -1L)
                 ) ?: return@Thread
                 val stillValid = item.type == ItemType.TASK &&

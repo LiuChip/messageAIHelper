@@ -4,6 +4,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.Item
@@ -36,9 +37,17 @@ data class TodayAudit(
     val updatedCount: Int = 0
 )
 
-class ScheduleViewModel(private val graph: AppGraph) : ViewModel() {
+/** 一次性撤销结果事件（null 用于清空消费后的事件）。 */
+data class UndoEvent(val undoneCount: Int)
+
+class ScheduleViewModel(
+    private val graph: AppGraph,
+    private val undoRepository: AiUndoRepository? = null
+) : ViewModel() {
     private val _uiState = MutableLiveData(ScheduleUiState())
     val uiState: LiveData<ScheduleUiState> = _uiState
+    private val _undoEvent = MutableLiveData<UndoEvent?>()
+    val undoEvent: LiveData<UndoEvent?> = _undoEvent
 
     fun loadSchedule() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -86,6 +95,20 @@ class ScheduleViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             graph.items.setDone(id, done, graph.clock.now())
         }
+    }
+
+    /** 一键撤销最近一批 AI 写入；结果作为一次性事件回传 UI。 */
+    fun undoLatestAiBatch() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val undone = undoRepository?.undoLatestBatch() ?: 0
+            _undoEvent.postValue(UndoEvent(undone))
+            loadSchedule()
+        }
+    }
+
+    /** 消费后清空一次性事件，避免旋转重放 Snackbar。 */
+    fun consumeUndoEvent() {
+        _undoEvent.postValue(null)
     }
 
     private fun group(

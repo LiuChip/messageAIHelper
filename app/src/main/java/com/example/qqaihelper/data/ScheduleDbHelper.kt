@@ -60,6 +60,11 @@ class ScheduleDbHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion == 1 && newVersion == 2) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_audit_transaction ON audit_log(transaction_id, id)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_item_created ON item(created_at, id)")
+            return
+        }
         throw IllegalArgumentException("Unsupported schedule database upgrade: $oldVersion -> $newVersion")
     }
 
@@ -145,6 +150,8 @@ class ScheduleDbHelper(context: Context) :
             )
             """.trimIndent()
         )
+        db.execSQL("CREATE INDEX idx_audit_transaction ON audit_log(transaction_id, id)")
+        db.execSQL("CREATE INDEX idx_item_created ON item(created_at, id)")
         db.execSQL(
             """
             CREATE TABLE change_operation (
@@ -219,6 +226,6 @@ class ScheduleDbHelper(context: Context) :
 
     companion object {
         const val DATABASE_NAME = "schedule.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
     }
 }

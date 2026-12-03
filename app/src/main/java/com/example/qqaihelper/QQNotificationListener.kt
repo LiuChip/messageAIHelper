@@ -11,8 +11,11 @@ import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.localllm.LocalLlmManager
 import fi.iki.elonen.NanoHTTPD
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -43,7 +46,8 @@ class QQNotificationListener : NotificationListenerService() {
     private var lastMessage = ""
     private var lastMessageTime = 0L
     private var webhookServer: WebhookServer? = null
-    private val serviceScope = CoroutineScope(Dispatchers.IO)
+    // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "webhook_enabled" || key == "webhook_port" || key == "webhook_token") {
@@ -72,6 +76,8 @@ class QQNotificationListener : NotificationListenerService() {
         webhookServer?.stop()
         webhookServer = null
         LocalLlmManager.stopServer()
+        // I3 修复：服务销毁取消在飞分析协程，杜绝孤儿协程迟到写库。
+        serviceScope.cancel()
     }
 
     // ==================== 本地模型服务管理 ====================
@@ -198,6 +204,9 @@ class QQNotificationListener : NotificationListenerService() {
                     )
                     AppLogger.d("统一分析完成：items=${result.itemIds.size}, draft=${result.draftId}")
                     success = true
+                } catch (e: CancellationException) {
+                    // 取消不是失败：服务销毁时静默退出，不占重试计数。
+                    throw e
                 } catch (e: Exception) {
                     AppLogger.e("第 $attempt 次统一分析失败: ${e.javaClass.simpleName}: ${e.message}")
                     if (attempt < AI_MAX_RETRIES) delay(AI_RETRY_DELAY_MS)

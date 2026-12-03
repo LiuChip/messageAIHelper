@@ -14,7 +14,10 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.data.AppGraph
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 
 /** Event-grouped effective schedule, with today's AI audit summary. */
@@ -55,6 +58,27 @@ class ScheduleFragment : Fragment() {
                 state.todayAudit.updatedCount
             )
         }
+        // C1 修复：撤销 AI create / update / downgrade，严格按分析事务归属。
+        view.findViewById<MaterialButton>(R.id.scheduleUndoAi).setOnClickListener {
+            viewModel.undoLatestAiBatch()
+        }
+        viewModel.undoEvent.observe(viewLifecycleOwner) { event ->
+            if (event != null) {
+                Snackbar.make(
+                    view,
+                    getString(
+                        if (event.undoneCount > 0) {
+                            R.string.schedule_undo_ai_done
+                        } else {
+                            R.string.schedule_undo_ai_none
+                        },
+                        event.undoneCount
+                    ),
+                    Snackbar.LENGTH_SHORT
+                ).show()
+                viewModel.consumeUndoEvent()
+            }
+        }
         view.findViewById<TextInputEditText>(R.id.scheduleSearch).addTextChangedListener(
             object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -78,6 +102,10 @@ private class ScheduleViewModelFactory(
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(ScheduleViewModel::class.java))
         @Suppress("UNCHECKED_CAST")
-        return ScheduleViewModel(graph) as T
+        // C1 修复：撤销入口需要 AiUndoRepository；与组合根共用 helper 单连接。
+        return ScheduleViewModel(
+            graph,
+            AiUndoRepository(graph.appContextValue, graph.helper, graph.clock)
+        ) as T
     }
 }

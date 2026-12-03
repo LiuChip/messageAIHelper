@@ -98,6 +98,23 @@ class DecisionApplierTest {
     // ==================== 矩阵 1：confidence < 0.7 进草稿箱 ====================
 
     @Test
+    fun reminderFailureAfterCommitReturnsPersistedResult() {
+        val failingReminder = DecisionApplier(
+            items, events, drafts, helper, FixedClock(NOW),
+            reminderSync = { error("simulated alarm IPC failure") }
+        )
+        val result = failingReminder.apply(
+            textRequest(),
+            decision(title = "事务已提交", dueText = ScheduleTime.iso(NOW + DAY)),
+            items.queryEffective(NOW)
+        )
+
+        val itemId = result.itemIds.single()
+        assertNotNull("Alarm 失败不能抹去已提交 item", items.get(itemId))
+        assertEquals("ai_create", auditActions().single())
+    }
+
+    @Test
     fun lowConfidenceGoesToDraftInsteadOfItem() {
         val d = decision(
             action = Action.CREATE, confidence = 0.5,

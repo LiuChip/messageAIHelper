@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
@@ -58,7 +59,8 @@ class ScheduleDbHelperTest {
             "idx_item_done" to "index",
             "idx_item_alive" to "index",
             "idx_item_ai_created" to "index",
-            "idx_event_status" to "index"
+            "idx_event_status" to "index",
+            "idx_audit_transaction" to "index"
         )
         val actual = mutableMapOf<String, String>()
         db.rawQuery(
@@ -177,9 +179,34 @@ class ScheduleDbHelperTest {
     }
 
     @Test
+    fun version1UpgradeAddsUndoIndexWithoutDeletingRows() {
+        val previous = context.openOrCreateDatabase("upgrade-test.db", 0, null)
+        previous.execSQL("CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT)")
+        previous.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL)")
+        previous.execSQL("INSERT INTO audit_log(transaction_id) VALUES ('keep-me')")
+        previous.version = 1
+        previous.close()
+        val upgraded = object : SQLiteOpenHelper(context, "upgrade-test.db", null, 2) {
+            private val delegate = ScheduleDbHelper(context)
+            override fun onCreate(db: SQLiteDatabase) = Unit
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                delegate.onUpgrade(db, oldVersion, newVersion)
+        }.writableDatabase
+        assertEquals(2, upgraded.version)
+        assertEquals(1L, DatabaseUtils.longForQuery(upgraded, "SELECT COUNT(*) FROM audit_log WHERE transaction_id='keep-me'", null))
+        val names = upgraded.rawQuery("SELECT name FROM sqlite_master WHERE type='index'", null).use {
+            buildList { while (it.moveToNext()) add(it.getString(0)) }
+        }
+        assertTrue("idx_audit_transaction" in names)
+        assertTrue("升级库也必须与新库使用同一 item 时间索引", "idx_item_created" in names)
+        upgraded.close()
+        context.deleteDatabase("upgrade-test.db")
+    }
+
+    @Test
     fun unknownUpgradeFailsWithoutDroppingSchema() {
         try {
-            helper.onUpgrade(db, 1, 2)
+            helper.onUpgrade(db, 2, 99)
             fail("Unknown database upgrade must fail")
         } catch (_: IllegalArgumentException) {
             // Expected: destructive fallback is never permitted.

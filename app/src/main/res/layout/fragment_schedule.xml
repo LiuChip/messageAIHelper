@@ -29,6 +29,14 @@
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleUndoAi"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:text="@string/schedule_undo_ai" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/scheduleOrganize"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

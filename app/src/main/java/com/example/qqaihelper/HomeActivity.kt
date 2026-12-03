@@ -1,9 +1,14 @@
 package com.example.qqaihelper
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.core.app.ActivityCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.reminder.ReminderNotifier
 import com.example.qqaihelper.ui.InputFragment
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.SettingsFragment
@@ -51,6 +56,20 @@ class HomeActivity : BaseActivity() {
             }
         }
 
+        // I2 修复：targetSdk 33+ 必须运行时请求通知权限，否则任务提醒通知
+        // 在 Android 13+ 上静默丢弃。仅在尚未授权时交给系统权限流程处理。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_POST_NOTIFICATIONS
+            )
+        }
+
+        // 提醒通知渠道随主入口创建（I2：渠道与权限是通知可见的两个前置）。
+        ReminderNotifier.createChannel(this)
+
         val bottomNav = findViewById<BottomNavigationView>(R.id.bottomNav)
         bottomNav.setOnItemSelectedListener { item ->
             showFragment(fragmentFor(item.itemId))
@@ -96,6 +115,7 @@ class HomeActivity : BaseActivity() {
 
     companion object {
         private const val KEY_SELECTED_TAB = "home_selected_tab"
+        private const val REQUEST_POST_NOTIFICATIONS = 1001
 
         /**
          * 进程级组合根。UI 各处共用同一 helper/仓库实例。
@@ -109,6 +129,14 @@ class HomeActivity : BaseActivity() {
             if (existing != null) return existing
             synchronized(this) {
                 return graph ?: AppGraph(context.applicationContext).also { graph = it }
+            }
+        }
+        /** 测试必须在删除数据库前释放进程级连接，避免后续 UI 读到旧 helper。 */
+        @androidx.annotation.VisibleForTesting
+        fun resetGraphForTests() {
+            synchronized(this) {
+                graph?.close()
+                graph = null
             }
         }
     }

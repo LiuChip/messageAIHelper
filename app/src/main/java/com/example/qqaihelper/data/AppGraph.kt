@@ -6,6 +6,7 @@ import com.example.qqaihelper.ai.AnalysisCoordinator
 import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.ai.DeferredLlmClient
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
+import com.example.qqaihelper.reminder.ReminderScheduler
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -32,6 +33,9 @@ class AppGraph(
 ) {
     private val appContext: Context = context.applicationContext
 
+    /** 组合根持有的应用上下文（撤销入口等需要 Context 的组件复用）。 */
+    val appContextValue: Context get() = appContext
+
     /** 单一数据库助手：全应用共享，避免多连接 WAL 竞争。 */
     val helper: ScheduleDbHelper = ScheduleDbHelper(appContext)
 
@@ -51,7 +55,15 @@ class AppGraph(
         )
     }
     val decisionApplier: DecisionApplier by lazy {
-        DecisionApplier(items, events, drafts, helper, clock)
+        val scheduler = ReminderScheduler(appContext)
+        DecisionApplier(
+            itemRepository = items,
+            eventRepository = events,
+            draftRepository = drafts,
+            helper = helper,
+            clock = clock,
+            reminderSync = { item -> scheduler.sync(item) }
+        )
     }
 
     private val coldStartMutex = Mutex()

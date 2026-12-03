@@ -35,7 +35,7 @@ class BootReceiver : BroadcastReceiver() {
 
         // 0b. 开机后按数据库现状重建未来任务提醒（旧提醒不跨重启保留）。
         try {
-            val graph = com.example.qqaihelper.data.AppGraph(context)
+            val graph = HomeActivity.graphFor(context)
             val scheduler = com.example.qqaihelper.reminder.ReminderScheduler(context)
             graph.items.queryEffective(System.currentTimeMillis())
                 .filter { it.type == com.example.qqaihelper.data.ItemType.TASK }

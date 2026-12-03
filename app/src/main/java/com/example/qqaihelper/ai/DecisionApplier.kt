@@ -18,6 +18,7 @@ import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.inTransaction
 import java.time.format.DateTimeParseException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.json.JSONObject.NULL
@@ -71,7 +72,9 @@ class DecisionApplier(
         now: Long
     ) -> Long = { source, rawContent, proposedJson, reason, now ->
         draftRepository.insertDraft(source, rawContent, proposedJson, reason, now)
-    }
+    },
+    /** 提交后对已落 item 的提醒同步（I1 修复）。默认空实现便于纯 JVM 测试。 */
+    private val reminderSync: (item: Item) -> Unit = {}
 ) {
 
     /**
@@ -89,22 +92,35 @@ class DecisionApplier(
     ): AnalysisResult {
         val now = clock.now()
         val db = helper.writableDatabase
-        return db.inTransaction {
+        val result = db.inTransaction {
+            // 批次归属：每次分析一个 change_transaction（C1 修复），后续 ai_undo
+            // 以批次为单位一键撤销。ID 稳定写入 audit_log.transaction_id。
+            val transactionId = UUID.randomUUID().toString()
+            insertTransaction(db, transactionId, now)
             if (decision.confidence < CONFIDENCE_THRESHOLD) {
                 // 规则 1：低置信度 → 草稿 + 转人工审计
                 draftForHuman(
                     request, decision,
                     "（置信度 ${decision.confidence} < $CONFIDENCE_THRESHOLD，转人工确认）",
-                    ACTION_LOW_CONFIDENCE, db, now
+                    ACTION_LOW_CONFIDENCE, db, transactionId, now
                 )
             } else if (decision.action == Action.IGNORE) {
                 // 规则 6：ignore → 仅审计
-                audit(db, ACTION_IGNORE, null, decision.reason, now)
+                audit(db, ACTION_IGNORE, null, transactionId, decision.reason, now)
                 AnalysisResult(decision, emptyList(), null)
             } else {
-                applyWriting(request, decision, effectiveSnapshot, db, now)
+                applyWriting(request, decision, effectiveSnapshot, db, transactionId, now)
             }
         }
+        // I1 修复：提交成功后对落库 task 同步提醒（AlarmManager IPC 不放 DB 事务内）。
+        // 撤销（ai_created 软删）时由 AiUndoRepository.cancel 兜底清理闹钟。
+        result.itemIds.forEach { id ->
+            itemRepository.get(id)?.let { item ->
+                runCatching { reminderSync(item) }
+                    .onFailure { android.util.Log.e(TAG, "已提交条目的提醒同步失败，保留分析结果 itemId=$id", it) }
+            }
+        }
+        return result
     }
 
     // ==================== 内部路径 ====================
@@ -117,6 +133,7 @@ class DecisionApplier(
         decision: Decision,
         effectiveSnapshot: List<Item>,
         db: SQLiteDatabase,
+        transactionId: String,
         now: Long
     ): AnalysisResult {
         // 时间解析：精确 ISO 才算已解析；否则 now+180 天推断（due_raw 保原词）。
@@ -125,7 +142,7 @@ class DecisionApplier(
         // 规则 3：过去时间直接拒绝——不写 item、不进草稿，仅 rejected audit。
         if (resolution.past) {
             audit(
-                db, ACTION_REJECTED_PAST, null,
+                db, ACTION_REJECTED_PAST, null, transactionId,
                 "${decision.reason}；时间在过去（${resolution.iso}），直接拒绝", now
             )
             return AnalysisResult(decision, emptyList(), null)
@@ -141,12 +158,13 @@ class DecisionApplier(
             val conflict = conflictOf(resolution, effectiveSnapshot)
             if (conflict != null) {
                 return draftForHuman(
-                    request, decision, conflictNote(conflict), ACTION_CONFLICT, db, now
+                    request, decision, conflictNote(conflict), ACTION_CONFLICT,
+                    db, transactionId, now
                 )
             }
             val itemId = insertItem(request, decision, resolution, attachEventId = null, now)
             audit(
-                db, ACTION_DOWNGRADE, itemId,
+                db, ACTION_DOWNGRADE, itemId, transactionId,
                 "${decision.reason}；目标事件不存在或已归档，降级为 create", now
             )
             return AnalysisResult(decision, listOf(itemId), null)
@@ -165,13 +183,14 @@ class DecisionApplier(
             )
             if (conflict != null) {
                 return draftForHuman(
-                    request, decision, conflictNote(conflict), ACTION_CONFLICT, db, now
+                    request, decision, conflictNote(conflict), ACTION_CONFLICT,
+                    db, transactionId, now
                 )
             }
             val itemId = insertItem(
                 request, decision, resolution, attachEventId = attachedTarget.id, now
             )
-            audit(db, ACTION_UPDATE, itemId, decision.reason, now)
+            audit(db, ACTION_UPDATE, itemId, transactionId, decision.reason, now)
             return AnalysisResult(decision, listOf(itemId), null)
         }
 
@@ -179,7 +198,8 @@ class DecisionApplier(
         val conflict = conflictOf(resolution, effectiveSnapshot)
         if (conflict != null) {
             return draftForHuman(
-                request, decision, conflictNote(conflict), ACTION_CONFLICT, db, now
+                request, decision, conflictNote(conflict), ACTION_CONFLICT,
+                db, transactionId, now
             )
         }
 
@@ -189,7 +209,7 @@ class DecisionApplier(
             request, decision, resolution,
             attachEventId = target?.takeIf { validTarget }?.id, now
         )
-        audit(db, ACTION_CREATE, itemId, decision.reason, now)
+        audit(db, ACTION_CREATE, itemId, transactionId, decision.reason, now)
         return AnalysisResult(decision, listOf(itemId), null)
     }
 
@@ -200,10 +220,11 @@ class DecisionApplier(
         note: String,
         auditAction: String,
         db: SQLiteDatabase,
+        transactionId: String,
         now: Long
     ): AnalysisResult {
         val reason = "${decision.reason}$note"
-        audit(db, auditAction, null, reason, now)
+        audit(db, auditAction, null, transactionId, reason, now)
         val draftId = draftWriter(
             request.source.name, request.rawContent, decisionJson(decision), reason, now
         )
@@ -343,10 +364,24 @@ class DecisionApplier(
         put("due_raw", decision.dueRaw ?: NULL)
     }.toString()
 
+    /** 每次分析一个批次行（C1 修复）：ai_undo 按批次撤销的锚点。 */
+    private fun insertTransaction(db: SQLiteDatabase, transactionId: String, now: Long) {
+        db.insertOrThrow(
+            "change_transaction", null,
+            ContentValues().apply {
+                put("id", transactionId)
+                put("status", STATUS_APPLIED)
+                put("created_at", ScheduleTime.iso(now))
+                put("applied_at", ScheduleTime.iso(now))
+            }
+        )
+    }
+
     private fun audit(
         db: SQLiteDatabase,
         action: String,
         itemId: Long?,
+        transactionId: String,
         reason: String,
         now: Long
     ) {
@@ -355,7 +390,7 @@ class DecisionApplier(
             ContentValues().apply {
                 put("action", action)
                 if (itemId != null) put("item_id", itemId) else putNull("item_id")
-                putNull("transaction_id")
+                put("transaction_id", transactionId)
                 put("reason", reason)
                 put("created_at", ScheduleTime.iso(now))
             }
@@ -363,10 +398,12 @@ class DecisionApplier(
     }
 
     private companion object {
+        const val TAG = "DecisionApplier"
         const val CONFIDENCE_THRESHOLD = 0.7
         val INFERRED_DUE_OFFSET_MS: Long = TimeUnit.DAYS.toMillis(180)
         const val TITLE_FALLBACK_LEN = 50
         const val STATUS_ARCHIVED = "archived"
+        const val STATUS_APPLIED = "applied"
 
         const val ACTION_IGNORE = "ai_ignore"
         const val ACTION_LOW_CONFIDENCE = "ai_low_confidence"

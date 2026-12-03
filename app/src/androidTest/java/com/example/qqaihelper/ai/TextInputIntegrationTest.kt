@@ -1,21 +1,44 @@
 package com.example.qqaihelper.ai
 
+import android.Manifest
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
+import android.os.Build
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
+import androidx.test.espresso.matcher.ViewMatchers.Visibility
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.reminder.ReminderScheduler
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
+import com.example.qqaihelper.data.Action
+import com.example.qqaihelper.data.AnalysisRequest
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.AiUndoRepository
+import com.example.qqaihelper.ui.ScheduleFragment
+import com.example.qqaihelper.ui.ScheduleViewModel
 import com.example.qqaihelper.data.Clock
+import com.example.qqaihelper.data.Decision
 import com.example.qqaihelper.data.DraftRepository
 import com.example.qqaihelper.data.EventRepository
+import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.ItemRepository
+import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ProfileRepository
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.ui.AnalysisState
 import com.example.qqaihelper.ui.InputViewModel
 import java.util.concurrent.CountDownLatch
@@ -23,6 +46,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -41,6 +66,7 @@ class TextInputIntegrationTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
         helper = ScheduleDbHelper(context)
         db = helper.writableDatabase
@@ -52,6 +78,7 @@ class TextInputIntegrationTest {
 
     @After
     fun tearDown() {
+        HomeActivity.resetGraphForTests()
         helper.close()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
@@ -128,6 +155,104 @@ class TextInputIntegrationTest {
             }
         }
     }
+
+    @Test
+    fun productionCreateSchedulesRealAlarmAndScheduleButtonUndoesIt() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+                "pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}"
+            ).close()
+            val permissionDeadline = System.currentTimeMillis() + 5_000L
+            while (System.currentTimeMillis() < permissionDeadline &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                Thread.sleep(20)
+            }
+            check(
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            ) { "测试环境未授予 POST_NOTIFICATIONS，无法验证提醒发布前置条件" }
+        }
+        val graph = HomeActivity.graphFor(context)
+        val request = AnalysisRequest(InputSource.TEXT, "下周提交材料", null, null, null)
+        val decision = Decision(
+            Action.CREATE, null, 0.95, "真实生产组合根", "提交材料",
+            ScheduleTime.iso(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(7)),
+            ItemType.TASK, null, null
+        )
+        val itemId = graph.decisionApplier.apply(
+            request, decision, graph.items.queryEffective(graph.clock.now())
+        ).itemIds.single()
+
+        assertNotNull("AppGraph 的真实 ReminderScheduler 应注册 Alarm", pendingAlarm(itemId))
+
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity { activity ->
+                activity.supportFragmentManager.fragments.filterIsInstance<ScheduleFragment>().single()
+                assertEquals(1, activity.findViewById<RecyclerView>(R.id.scheduleList).adapter?.itemCount)
+                // 触发当前页面真实按钮绑定的监听器，而不是直接调用撤销仓库。
+                // 该模拟器的 Espresso 坐标注入不会调用此 MaterialButton 的 OnClickListener。
+                assertTrue(
+                    "页面撤销按钮必须成功分发点击",
+                    activity.findViewById<MaterialButton>(R.id.scheduleUndoAi).performClick()
+                )
+            }
+            awaitScheduleUndo(itemId)
+        }
+
+        assertNull("Schedule 按钮撤销必须取消本批闹钟", pendingAlarm(itemId))
+        assertNotNull("Schedule 按钮撤销必须软删 item", graph.items.get(itemId)?.deletedAt)
+        assertTrue("撤销后列表数据源不应再返回该 item", graph.items.queryEffective(graph.clock.now()).none { it.id == itemId })
+    }
+
+    private fun awaitScheduleUndo(itemId: Long) {
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (System.currentTimeMillis() < deadline) {
+            val refreshed = graphContainsNoItem(itemId)
+            if (refreshed) {
+                onView(withId(R.id.scheduleEmpty)).check(matches(withEffectiveVisibility(Visibility.VISIBLE)))
+                return
+            }
+            Thread.sleep(20)
+        }
+        throw AssertionError(
+            "撤销后 Schedule 列表未在 10 秒内移除 item $itemId，" +
+                "deletedAt=${HomeActivity.graphFor(context).items.get(itemId)?.deletedAt}，" +
+                "alarm=${pendingAlarm(itemId) != null}"
+        )
+    }
+
+    private fun graphContainsNoItem(itemId: Long): Boolean {
+        var rendered = false
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val activity = instrumentation.runCatching {
+                androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+                    .filterIsInstance<HomeActivity>().singleOrNull()
+            }.getOrNull()
+            val list = activity?.findViewById<RecyclerView>(R.id.scheduleList)
+            rendered = list?.adapter?.let { adapter ->
+                adapter.itemCount == 0 && activity.findViewById<android.view.View>(R.id.scheduleEmpty).visibility == android.view.View.VISIBLE
+            } == true
+        }
+        return rendered && HomeActivity.graphFor(context).items.get(itemId)?.deletedAt != null
+    }
+
+    private fun pendingAlarm(itemId: Long): PendingIntent? = PendingIntent.getBroadcast(
+        context,
+        itemId.hashCode(),
+        Intent(ReminderScheduler.ACTION_REMINDER)
+            .setPackage(context.packageName)
+            .setData(android.net.Uri.parse("qqaihelper://reminder/$itemId"))
+            .putExtra(ReminderScheduler.EXTRA_ITEM_ID, itemId),
+        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+    )
 
     private fun viewModelFor(reply: String): InputViewModel {
         val clock = FixedClock(NOW)
