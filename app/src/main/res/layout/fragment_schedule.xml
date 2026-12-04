@@ -45,6 +45,14 @@
             android:text="@string/schedule_organize_batch3" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/reminderFallbackWarning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/reminder_inexact_persistent"
+        android:visibility="gone" />
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"

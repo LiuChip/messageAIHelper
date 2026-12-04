@@ -17,7 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -199,6 +201,9 @@ class QQNotificationListener : NotificationListenerService() {
                         documentUri = null
                     )
                     val analysis = graph.analysisCoordinator.analyze(request)
+                    // analyze() 可能在服务销毁后才返回；同步 apply() 前必须再次检查，
+                    // 防止取消后的网络/模型结果迟到写入 SQLite 或注册提醒。
+                    coroutineContext.ensureActive()
                     val result = graph.decisionApplier.apply(
                         request, analysis.decision, graph.items.queryEffective(graph.clock.now())
                     )

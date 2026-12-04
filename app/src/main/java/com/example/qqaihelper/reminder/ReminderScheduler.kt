@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.core.app.NotificationManagerCompat
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
@@ -19,7 +20,7 @@ class ReminderScheduler(private val context: Context) {
             cancel(item.id)
             return
         }
-        val triggerAt = ScheduleTime.epoch(item.due)
+        val triggerAt = ScheduleTime.epoch(item.nextOccurrence ?: item.due)
         if (triggerAt <= System.currentTimeMillis()) {
             cancel(item.id)
             return
@@ -29,6 +30,7 @@ class ReminderScheduler(private val context: Context) {
             alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, reminder)
         } else {
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, reminder)
+            notifyInexactFallback()
         }
     }
 
@@ -37,6 +39,14 @@ class ReminderScheduler(private val context: Context) {
             alarms.cancel(it)
             it.cancel()
         }
+    }
+
+    /** API31+ 降级为系统允许的近似提醒，必须让用户知道可能不准点。 */
+    private fun notifyInexactFallback() {
+        ReminderFallbackStore(context).markInexact()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        ReminderNotifier.showInexactFallback(context)
     }
 
     private fun reminderIntent(itemId: Long, extraFlags: Int): PendingIntent? =

@@ -16,6 +16,8 @@ import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.reminder.ReminderFallbackStore
+import com.example.qqaihelper.reminder.ReminderScheduler
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
@@ -93,6 +95,8 @@ class ScheduleFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         viewModel.loadSchedule()
+        view?.findViewById<android.widget.TextView>(R.id.reminderFallbackWarning)?.visibility =
+            if (ReminderFallbackStore(requireContext()).hasInexactReminder()) View.VISIBLE else View.GONE
     }
 }
 
@@ -105,7 +109,8 @@ private class ScheduleViewModelFactory(
         // C1 修复：撤销入口需要 AiUndoRepository；与组合根共用 helper 单连接。
         return ScheduleViewModel(
             graph,
-            AiUndoRepository(graph.appContextValue, graph.helper, graph.clock)
+            AiUndoRepository(graph.appContextValue, graph.helper, graph.clock),
+            ReminderScheduler(graph.appContextValue)
         ) as T
     }
 }

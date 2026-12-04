@@ -25,6 +25,8 @@
     <string name="schedule_undo_ai">撤销AI</string>
     <string name="schedule_undo_ai_done">已撤销 %1$d 条 AI 创建的条目</string>
     <string name="schedule_undo_ai_none">没有可撤销的 AI 条目</string>
+    <string name="reminder_inexact_title">提醒可能不精准</string>
+    <string name="reminder_inexact_message">未获精确闹钟权限，此提醒将使用系统允许的近似时间，可能延后。</string>
     <string name="input_placeholder">录入页（占位）—— 批 1 任务 12 接入文字录入与统一分析</string>
     <string name="tools_placeholder">工具页（占位）—— 批 5 任务 35 接入 Python 工具目录</string>
     <string name="settings_placeholder">设置页（占位）—— 后续批次接入规则/画像/备份</string>
@@ -215,6 +217,8 @@
     <string name="local_prompt_msg">本应用支持离线本地推理：在「AI 与日程设置」中导入本地模型插件（.zip），即可在手机上直接运行小模型，无需联网、不消耗 API 额度。\n\n是否现在前往配置？</string>
     <string name="local_prompt_go">前往设置</string>
     <string name="local_prompt_later">以后再说</string>
+
+    <string name="reminder_inexact_persistent">部分提醒使用系统近似闹钟，可能无法准点；可授予精确闹钟权限以改善。</string>
 
     <!-- ================ 备忘录 ================ -->
     <string name="memo_title">备忘录</string>

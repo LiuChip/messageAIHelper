@@ -81,6 +81,20 @@ class MaintenanceRepositoryTest {
     }
 
     @Test
+    fun maintainUpdatesRepeatingTaskReminderWithNextOccurrence() {
+        val firstDue = NOW - TimeUnit.DAYS.toMillis(8)
+        val id = items.create(item(type = ItemType.TASK, title = "重复任务",
+            due = iso(firstDue), nextOccurrence = iso(NOW - TimeUnit.DAYS.toMillis(1)),
+            rrule = "FREQ=WEEKLY;BYDAY=MO"), NOW)
+        maintenance.maintain(NOW)
+        val next = items.get(id)!!.nextOccurrence!!
+        db.rawQuery("SELECT trigger_at FROM reminder WHERE item_id=?", arrayOf(id.toString())).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(next, it.getString(0))
+        }
+    }
+
+    @Test
     fun maintainLeavesNonRepeatingAndFutureItemsAlone() {
         val plainId = items.create(
             item(type = ItemType.SCHEDULE, title = "一次性会议", due = iso(NOW + TimeUnit.DAYS.toMillis(2))),

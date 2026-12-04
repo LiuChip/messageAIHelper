@@ -116,6 +116,7 @@ class AiUndoRepository(
                     put("created_at", ScheduleTime.iso(now))
                 })
                 EventArchiveRefresher.refresh(db, eventId, now)
+                db.delete("reminder", "item_id = ?", arrayOf(id.toString()))
                 alarmIds += id
                 undone++
             }

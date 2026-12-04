@@ -24,7 +24,11 @@ class MaintenanceWorker(
             val helper = ScheduleDbHelper(applicationContext)
             try {
                 val repository = MaintenanceRepository(helper, ZoneId.systemDefault())
-                val changed = repository.maintain(System.currentTimeMillis())
+                val changed = repository.maintain(System.currentTimeMillis()) { advancedIds ->
+                    val scheduler = com.example.qqaihelper.reminder.ReminderScheduler(applicationContext)
+                    val items = ItemRepository(helper)
+                    advancedIds.forEach { id -> items.get(id)?.let(scheduler::sync) }
+                }
                 AppLogger.d("✅ 每日维护完成，变更 $changed 行")
                 Result.success()
             } finally {

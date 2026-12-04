@@ -95,6 +95,37 @@ class DecisionApplierTest {
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
+    @Test
+    fun taskReminderIsRecordedInSameDatabaseTransaction() {
+        val due = ScheduleTime.iso(NOW + DAY)
+        val result = applier.apply(
+            textRequest(), decision(title = "事务提醒", dueText = due, type = ItemType.TASK),
+            items.queryEffective(NOW)
+        )
+        val id = result.itemIds.single()
+        db.rawQuery(
+            "SELECT trigger_at, request_code, status FROM reminder WHERE item_id = ?",
+            arrayOf(id.toString())
+        ).use {
+            assertTrue("分析事务必须持久化提醒记录", it.moveToFirst())
+            assertEquals(due, it.getString(0))
+            assertEquals(id.hashCode(), it.getInt(1))
+            assertEquals("scheduled", it.getString(2))
+        }
+        applier.apply(
+            textRequest(), decision(
+                title = "普通备忘", dueText = ScheduleTime.iso(NOW + 2 * DAY), type = ItemType.MEMO
+            ),
+            items.queryEffective(NOW)
+        )
+        val memoId = db.rawQuery("SELECT id FROM item WHERE title = '普通备忘'", null).use {
+            it.moveToFirst(); it.getLong(0)
+        }
+        db.rawQuery("SELECT 1 FROM reminder WHERE item_id = ?", arrayOf(memoId.toString())).use {
+            assertFalse("备忘不得产生提醒", it.moveToFirst())
+        }
+    }
+
     // ==================== 矩阵 1：confidence < 0.7 进草稿箱 ====================
 
     @Test

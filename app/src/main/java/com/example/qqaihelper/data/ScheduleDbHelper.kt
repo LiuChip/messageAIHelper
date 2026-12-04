@@ -59,15 +59,6 @@ class ScheduleDbHelper(context: Context) :
         createIndexesAndViews(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion == 1 && newVersion == 2) {
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_audit_transaction ON audit_log(transaction_id, id)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_item_created ON item(created_at, id)")
-            return
-        }
-        throw IllegalArgumentException("Unsupported schedule database upgrade: $oldVersion -> $newVersion")
-    }
-
     private fun createSupportTables(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -134,7 +125,8 @@ class ScheduleDbHelper(context: Context) :
               id         TEXT PRIMARY KEY,
               status     TEXT NOT NULL DEFAULT 'proposed',
               created_at TEXT NOT NULL,
-              applied_at TEXT
+              applied_at TEXT,
+              rolled_back_at TEXT
             )
             """.trimIndent()
         )
@@ -190,6 +182,30 @@ class ScheduleDbHelper(context: Context) :
             """.trimIndent()
         )
     }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        require(oldVersion == 1 && newVersion == DATABASE_VERSION) {
+            "Unsupported schedule database upgrade: $oldVersion -> $newVersion"
+        }
+        db.execSQL("CREATE TABLE IF NOT EXISTS change_transaction (id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'proposed', created_at TEXT NOT NULL, applied_at TEXT, rolled_back_at TEXT)")
+        if (!changeTransactionColumns(db).contains("rolled_back_at")) {
+            db.execSQL("ALTER TABLE change_transaction ADD COLUMN rolled_back_at TEXT")
+        }
+        db.execSQL("CREATE TABLE IF NOT EXISTS capture_rule (package_name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, keywords_json TEXT NOT NULL DEFAULT '[]', keyword_mode TEXT NOT NULL DEFAULT 'any', generic_enabled INTEGER NOT NULL DEFAULT 0, generic_prompt TEXT)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_audit_transaction ON audit_log(transaction_id, id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_item_created ON item(created_at, id)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS change_operation (id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT NOT NULL REFERENCES change_transaction(id) ON DELETE CASCADE, seq INTEGER NOT NULL, forward_sql TEXT NOT NULL, inverse_sql TEXT NOT NULL, forward_args TEXT, inverse_args TEXT, UNIQUE(transaction_id, seq))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS rule_stat (package_name TEXT NOT NULL REFERENCES capture_rule(package_name) ON DELETE CASCADE, day TEXT NOT NULL, captured INTEGER NOT NULL DEFAULT 0, keyword_hit INTEGER NOT NULL DEFAULT 0, generic_judged INTEGER NOT NULL DEFAULT 0, generic_kept INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (package_name, day))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS reminder (item_id INTEGER NOT NULL UNIQUE REFERENCES item(id) ON DELETE CASCADE, trigger_at TEXT NOT NULL, request_code INTEGER NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'scheduled')")
+    }
+
+    private fun changeTransactionColumns(db: SQLiteDatabase): Set<String> =
+        db.rawQuery("PRAGMA table_info(change_transaction)", null).use { cursor ->
+            buildSet {
+                val name = cursor.getColumnIndexOrThrow("name")
+                while (cursor.moveToNext()) add(cursor.getString(name))
+            }
+        }
 
     private fun createIndexesAndViews(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX idx_item_event       ON item(event_id)")

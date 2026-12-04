@@ -16,7 +16,7 @@
 | 11 | DecisionApplier 代码侧判定 + 冲突检测 | ✅ 完成 | `d81fb55` + `363f338` | 16+6 仪器测试；审查修复 1 Major + 3 Minor |
 | 12 | 文字录入端到端 + 通知接真实协调器 | ✅ 完成 | `66aaeb4` | lead 接手收尾：DeferredLlmClient 推迟解析 + Ignored 终态；4 instrumented 测试 |
 | 13 | 事件分组日程页 + 今日审计 + 搜索入口 | ✅ 完成 | `bb0dba9` | lead 修复 DateFormat import；7 JVM 测试 |
-| 14 | AlarmManager 本地提醒 + AI 一键撤销 | ✅ 完成 | `5d9971f` + 审查修复 | 5 + 5 instrumented 测试；生产事务/提醒同步/UI 撤销入口已补齐 |
+| 14 | AlarmManager 本地提醒 + AI 一键撤销 | ✅ 完成 | `5d9971f` + `953358a` + 最终修复 | 最终 JVM 131 + 设备 94；真实勾选/撤销、事务提醒与降级提示已覆盖 |
 | 15 | 应用选择四 bug + 批 1 交付汇总 | ✅ 本次完成 | 见末尾 | 8 个 Robolectric 测试覆盖 4 个 P0 bug |
 
 ---
@@ -58,8 +58,9 @@
 - 关键断言：事件分组、task_done 切换、今日审计（新增/忽略/修改）、空态、搜索过滤
 - 证据：`docs/superpowers/plans/evidence/batch-1/task13.txt`
 
-### 任务 14 — ReminderSchedulerTest + AiUndoRepositoryTest（instrumented）
-- 测试数：5 + 5 = 10，全部通过（API35 emulator-5554）
+### 任务 14 — 提醒与撤销集成测试
+- 最终全量：JVM 131 + 设备 94，全部通过（API35 emulator-5554；`bash-f4ccc4f465774bc2`）。
+- 新增真实 checkbox 完成、生产撤销按钮、task/memo 类型切换、软删除、过去时间提醒过滤和事务记录测试；具体类数不代表本任务总覆盖范围。
 - 关键断言：调度/取消、future-only、重启重建、同事务写 reminder、批量软删幂等、无 audit 行幂等边界
 - 审查加固：真实 `DecisionApplier → change_transaction/audit → reminderSync → AiUndoRepository` 生产链端到端用例；日程页撤销按钮与 Snackbar；AI 创建后同步 AlarmManager。
 - 证据：`docs/superpowers/plans/evidence/batch-1/task14.txt`
@@ -91,7 +92,7 @@
 
 ## 已知遗留问题
 
-1. ~~任务 12/13/14 WIP~~ — 已全部由 lead 收尾完成并通过全量回归（最终审查修复后干净构建：JVM 130/0/0，connected 84/0/0）。
+1. 最终全量回归：JVM 131 项、API 35 设备 96 项，均无失败和跳过。`assembleDebug` 和 `lintDebug` 通过。日志为 `.tooling/batch1-final.log`。
 2. ~~AppGraph 缺字段~~ — 已补齐 analysisCoordinator/decisionApplier（lazy + DeferredLlmClient）。
 3. ~~ReminderScheduler PendingIntent 可空性~~ — 已修复（requireNotNull + 重试）。
 4. **过滤规则对话框行点击行为。** 当前 MainActivity 通过 `onCheckedChange` 触发规则编辑器（行点击切换勾选触发回调），未来任务可改为 adapter 支持纯点击模式（无 checkbox）。

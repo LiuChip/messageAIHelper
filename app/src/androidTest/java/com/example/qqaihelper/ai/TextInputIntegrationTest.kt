@@ -137,6 +137,25 @@ class TextInputIntegrationTest {
     }
 
     @Test
+    fun inexactAlarmWarningIsPersistentInApp() {
+        val preferences = context.getSharedPreferences("reminder_fallback", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        try {
+            com.example.qqaihelper.reminder.ReminderFallbackStore(context).markInexact()
+            ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val warning = activity.findViewById<android.widget.TextView>(R.id.reminderFallbackWarning)
+                    assertEquals(android.view.View.VISIBLE, warning.visibility)
+                    assertEquals(activity.getString(R.string.reminder_inexact_persistent), warning.text.toString())
+                }
+            }
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test
     fun emptyTextDisablesAnalyzeButton() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -152,6 +171,43 @@ class TextInputIntegrationTest {
                 assertEquals(true, button.isEnabled)
                 input.setText("   ")
                 assertEquals(false, button.isEnabled)
+            }
+        }
+    }
+
+    @Test
+    fun realCompletionCheckboxCancelsAlarmAndReminderRecord() {
+        val graph = HomeActivity.graphFor(context)
+        val request = AnalysisRequest(InputSource.TEXT, "完成测试", null, null, null)
+        val decision = Decision(
+            Action.CREATE, null, 0.99, "真实 checkbox", "完成后取消闹钟",
+            ScheduleTime.iso(System.currentTimeMillis() + TimeUnit.HOURS.toMillis(3)),
+            ItemType.TASK, null, null
+        )
+        val itemId = graph.decisionApplier.apply(
+            request, decision, graph.items.queryEffective(graph.clock.now())
+        ).itemIds.single()
+        assertNotNull(pendingAlarm(itemId))
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity { activity ->
+                val list = activity.findViewById<RecyclerView>(R.id.scheduleList)
+                assertEquals("真实生产条目应先显示在日程页", 1, list.adapter?.itemCount)
+                val eventHolder = list.findViewHolderForAdapterPosition(0)!!
+                val eventItems = eventHolder.itemView.findViewById<RecyclerView>(R.id.eventItems)
+                val itemHolder = eventItems.findViewHolderForAdapterPosition(0)!!
+                // CheckBox.performClick() 不切换 checked；必须真实改变状态才触发监听器。
+                itemHolder.itemView.findViewById<android.widget.CheckBox>(R.id.scheduleItemDone).isChecked = true
+            }
+            val deadline = System.currentTimeMillis() + 10_000
+            while (System.currentTimeMillis() < deadline) {
+                if (graph.items.get(itemId)?.done == true && pendingAlarm(itemId) == null) break
+                Thread.sleep(50)
+            }
+            assertTrue(graph.items.get(itemId)!!.done)
+            assertNull("完成真实 checkbox 必须取消 PendingIntent", pendingAlarm(itemId))
+            graph.helper.readableDatabase.rawQuery("SELECT 1 FROM reminder WHERE item_id = ?", arrayOf(itemId.toString())).use {
+                assertTrue("完成真实 checkbox 必须删除 reminder 记录", !it.moveToFirst())
             }
         }
     }

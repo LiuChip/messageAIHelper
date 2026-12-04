@@ -10,6 +10,7 @@ import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.reminder.ReminderScheduler
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,8 @@ data class UndoEvent(val undoneCount: Int)
 
 class ScheduleViewModel(
     private val graph: AppGraph,
-    private val undoRepository: AiUndoRepository? = null
+    private val undoRepository: AiUndoRepository? = null,
+    private val scheduler: ReminderScheduler? = null
 ) : ViewModel() {
     private val _uiState = MutableLiveData(ScheduleUiState())
     val uiState: LiveData<ScheduleUiState> = _uiState
@@ -94,6 +96,7 @@ class ScheduleViewModel(
     fun setDone(id: Long, done: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             graph.items.setDone(id, done, graph.clock.now())
+            graph.items.get(id)?.let { scheduler?.sync(it) }
         }
     }
 

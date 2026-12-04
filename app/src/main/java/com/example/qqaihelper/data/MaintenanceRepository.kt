@@ -22,20 +22,21 @@ class MaintenanceRepository(
     private val zone: ZoneId = ZoneId.systemDefault()
 ) {
 
-    fun maintain(now: Long): Int {
+    fun maintain(now: Long, onCommitted: (List<Long>) -> Unit = {}): Int {
         val db = helper.writableDatabase
         val nowIso = ScheduleTime.iso(now)
+        val advancedIds = mutableListOf<Long>()
         return db.inTransaction {
-            var changed = advanceRepeatingOccurrences(now, nowIso)
+            var changed = advanceRepeatingOccurrences(now, nowIso, advancedIds)
             changed += archiveInvalidEvents(nowIso)
             changed += reviveEventsWithEffectiveChildren(nowIso)
             changed
-        }
+        }.also { onCommitted(advancedIds) }
     }
 
     // ==================== 1. next_occurrence 推进 ====================
 
-    private fun advanceRepeatingOccurrences(now: Long, nowIso: String): Int {
+    private fun advanceRepeatingOccurrences(now: Long, nowIso: String, advancedIds: MutableList<Long>): Int {
         val db = helper.writableDatabase
         // 候选：带 rrule、next_occurrence 已过期、且行本身存活（未删未合并未完成）。
         val candidates = db.rawQuery(
@@ -82,6 +83,11 @@ class MaintenanceRepository(
                 put("updated_at", nowIso)
             }
             advanced += db.update("item", values, "id = ?", arrayOf(candidate.id.toString()))
+            // Recreate the SQLite reminder inside this transaction; AlarmManager IPC is post-commit.
+            ItemRepository(helper).get(candidate.id)?.let { item ->
+                com.example.qqaihelper.reminder.ReminderStore.record(db, item, now)
+            }
+            advancedIds += candidate.id
         }
         return advanced
     }

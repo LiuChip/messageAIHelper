@@ -21,7 +21,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 ) ?: return@Thread
                 val stillValid = item.type == ItemType.TASK &&
                     !item.done && item.deletedAt == null && item.mergedInto == null &&
-                    ScheduleTime.epoch(item.due) > System.currentTimeMillis() - GRACE_PERIOD_MS
+                    ScheduleTime.epoch(item.nextOccurrence ?: item.due) > System.currentTimeMillis() - GRACE_PERIOD_MS
                 if (stillValid) ReminderNotifier.showReminder(context, item)
             } finally {
                 result.finish()

@@ -183,6 +183,9 @@ class ScheduleDbHelperTest {
         val previous = context.openOrCreateDatabase("upgrade-test.db", 0, null)
         previous.execSQL("CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT)")
         previous.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL)")
+        previous.execSQL("CREATE TABLE change_transaction(id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at TEXT NOT NULL, applied_at TEXT)")
+        previous.execSQL("INSERT INTO change_transaction(id,status,created_at) VALUES ('old-tx','applied','2027-01-15T06:08:00.000Z')")
+        previous.execSQL("CREATE TABLE capture_rule(package_name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, keywords_json TEXT NOT NULL DEFAULT '[]', keyword_mode TEXT NOT NULL DEFAULT 'any', generic_enabled INTEGER NOT NULL DEFAULT 0, generic_prompt TEXT)")
         previous.execSQL("INSERT INTO audit_log(transaction_id) VALUES ('keep-me')")
         previous.version = 1
         previous.close()
@@ -199,6 +202,18 @@ class ScheduleDbHelperTest {
         }
         assertTrue("idx_audit_transaction" in names)
         assertTrue("升级库也必须与新库使用同一 item 时间索引", "idx_item_created" in names)
+        val tables = upgraded.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use {
+            buildList { while (it.moveToNext()) add(it.getString(0)) }
+        }
+        assertTrue("change_operation" in tables)
+        assertTrue("rule_stat" in tables)
+        assertTrue("reminder" in tables)
+        assertTrue("真实旧库必须补 rolled_back_at 且保留原事务", upgraded.rawQuery("PRAGMA table_info(change_transaction)", null).use {
+            buildList { while (it.moveToNext()) add(it.getString(it.getColumnIndexOrThrow("name"))) }
+        }.contains("rolled_back_at"))
+        assertEquals("old-tx", upgraded.rawQuery("SELECT id FROM change_transaction WHERE rolled_back_at IS NULL", null).use {
+            it.moveToFirst(); it.getString(0)
+        })
         upgraded.close()
         context.deleteDatabase("upgrade-test.db")
     }

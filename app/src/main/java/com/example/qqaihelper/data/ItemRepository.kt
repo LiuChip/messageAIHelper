@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.example.qqaihelper.reminder.ReminderStore
 
 /**
  * 条目仓库：唯一有效集定义的持有者（DESIGN.md:1269-1280）。
@@ -61,6 +62,7 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             if (item.id != 0L) values.put("id", item.id)
             val id = db.insertOrThrow("item", null, values)
             EventArchiveRefresher.refresh(db, item.eventId, now)
+            ReminderStore.record(db, item.copy(id = id), now)
             id
         }
     }
@@ -76,6 +78,7 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             check(updated == 1) { "Item ${item.id} not found for update" }
             EventArchiveRefresher.refresh(db, previousEventId, now)
             EventArchiveRefresher.refresh(db, item.eventId, now)
+            ReminderStore.record(db, item, now)
         }
     }
 
@@ -91,6 +94,9 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             val updated = db.update("item", values, "id = ?", arrayOf(id.toString()))
             check(updated == 1) { "Item $id not found for setDone" }
             EventArchiveRefresher.refresh(db, eventId, now)
+            db.rawQuery("SELECT * FROM item WHERE id = ?", arrayOf(id.toString())).use {
+                if (it.moveToFirst()) ReminderStore.record(db, mapItem(it), now)
+            }
         }
     }
 
@@ -107,6 +113,9 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             val updated = db.update("item", values, "id = ?", arrayOf(id.toString()))
             check(updated == 1) { "Item $id not found for softDelete" }
             EventArchiveRefresher.refresh(db, eventId, now)
+            db.rawQuery("SELECT * FROM item WHERE id = ?", arrayOf(id.toString())).use {
+                if (it.moveToFirst()) ReminderStore.record(db, mapItem(it), now)
+            }
         }
     }
 

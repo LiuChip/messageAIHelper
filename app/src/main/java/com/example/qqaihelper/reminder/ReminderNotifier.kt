@@ -54,4 +54,23 @@ object ReminderNotifier {
             .build()
         NotificationManagerCompat.from(context).notify(item.id.hashCode(), notification)
     }
+
+    fun showInexactFallback(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        createChannel(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(context.getString(R.string.reminder_inexact_title))
+            .setContentText(context.getString(R.string.reminder_inexact_message))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        NotificationManagerCompat.from(context).notify(INEXACT_NOTIFICATION_ID, notification)
+    }
+
+    private const val INEXACT_NOTIFICATION_ID = 0x52494e58
 }

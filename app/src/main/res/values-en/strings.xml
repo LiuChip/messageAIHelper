@@ -25,6 +25,8 @@
     <string name="schedule_undo_ai">Undo AI</string>
     <string name="schedule_undo_ai_done">Undid %1$d AI-created item(s)</string>
     <string name="schedule_undo_ai_none">No AI items to undo</string>
+    <string name="reminder_inexact_title">Reminder may be approximate</string>
+    <string name="reminder_inexact_message">Exact-alarm access is unavailable. This reminder uses a system-approved approximate time and may be delayed.</string>
     <string name="input_placeholder">Input (placeholder) — text input and unified analysis land in Task 12</string>
     <string name="tools_placeholder">Tools (placeholder) — Python tool catalog lands in Task 35</string>
     <string name="settings_placeholder">Settings (placeholder) — rules/profiles/backup land in later batches</string>
@@ -215,6 +217,8 @@
     <string name="local_prompt_msg">This app supports offline on-device inference: import a local model plugin (.zip) in &quot;AI &amp; Schedule&quot; to run a small model directly on your phone — no network, no API quota.\n\nGo to settings now?</string>
     <string name="local_prompt_go">Go to Settings</string>
     <string name="local_prompt_later">Later</string>
+
+    <string name="reminder_inexact_persistent">Some reminders use inexact system alarms and may be late. Grant exact alarm permission to improve timing.</string>
 
     <!-- Memo -->
     <string name="memo_title">Memos</string>

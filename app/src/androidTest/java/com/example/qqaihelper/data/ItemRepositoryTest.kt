@@ -284,7 +284,45 @@ class ItemRepositoryTest {
         assertFalse(items.queryEffective(NOW).any { it.id == id })
     }
 
+    // ==================== reminder persistence ====================
+
+    @Test
+    fun futureTaskRecordsAndCompletesReminderInsideRepositoryWrites() {
+        val id = items.create(item(type = ItemType.TASK, title = "到期提醒"), NOW)
+        assertEquals(iso(FUTURE), reminderTrigger(id))
+
+        items.setDone(id, done = true, now = NOW)
+        assertNull("完成必须在同一事务内删除 reminder", reminderTrigger(id))
+
+        items.setDone(id, done = false, now = NOW)
+        assertEquals("重新打开必须恢复提醒", iso(FUTURE), reminderTrigger(id))
+    }
+
+    @Test
+    fun softDeleteClearsReminderAndUpdateToMemoStopsIt() {
+        val id = items.create(item(type = ItemType.TASK, title = "类型切换"), NOW)
+        val current = requireNotNull(items.get(id))
+
+        items.update(current.copy(type = ItemType.MEMO), NOW)
+        assertNull("task 改 memo 必须删除 reminder", reminderTrigger(id))
+
+        items.update(requireNotNull(items.get(id)).copy(type = ItemType.TASK), NOW)
+        assertEquals(iso(FUTURE), reminderTrigger(id))
+        items.softDelete(id, NOW)
+        assertNull("软删除必须同步删除 reminder", reminderTrigger(id))
+    }
+
+    @Test
+    fun pastDueTaskDoesNotPersistReminder() {
+        val id = items.create(item(type = ItemType.TASK, due = iso(NOW - 1)), NOW)
+        assertNull(reminderTrigger(id))
+    }
+
     // ==================== helpers ====================
+
+    private fun reminderTrigger(id: Long): String? = db.rawQuery(
+        "SELECT trigger_at FROM reminder WHERE item_id = ?", arrayOf(id.toString())
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
 
     private fun insertEventRaw(title: String, status: String = "active"): Long =
         db.insertOrThrow(
