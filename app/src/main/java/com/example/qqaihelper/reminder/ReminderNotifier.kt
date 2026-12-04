@@ -30,7 +30,7 @@ object ReminderNotifier {
         }
     }
 
-    fun showReminder(context: Context, item: Item) {
+    fun showReminder(context: Context, item: Item, onlyAlertOnce: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -49,6 +49,7 @@ object ReminderNotifier {
             .setContentTitle(item.title)
             .setContentText(item.content ?: "任务已到期")
             .setContentIntent(openSchedule)
+            .setOnlyAlertOnce(onlyAlertOnce)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()

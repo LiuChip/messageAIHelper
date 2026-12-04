@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="event_edit_new">新建事件</string>
+    <string name="event_edit_existing">编辑事件</string>
+    <string name="event_edit_title">事件名称</string>
+    <string name="event_edit_start_none">开始：未设置</string>
+    <string name="event_edit_end_none">结束：未设置</string>
+    <string name="event_edit_start_value">开始：%1$s</string>
+    <string name="event_edit_end_value">结束：%1$s</string>
+    <string name="event_edit_clear_date">清除时间</string>
+    <string name="event_edit_save">保存</string>
+    <string name="event_edit_close">返回</string>
+    <string name="event_edit_summary">%1$s · %2$d 个条目</string>
+    <string name="event_edit_active">进行中</string>
+    <string name="event_edit_archived">已归档</string>
+    <string name="event_edit_archive">归档</string>
+    <string name="event_edit_unarchive">取消归档</string>
+    <string name="event_edit_move_in">移入条目</string>
+    <string name="event_edit_move_out">移至未归类</string>
+    <string name="event_edit_apply_move">移动所选条目</string>
+    <string name="event_edit_no_candidates">没有可移动的条目。</string>
+    <string name="event_edit_candidate">%1$s（%2$s）</string>
+    <string name="event_edit_uncategorized">未归类</string>
+    <string name="event_edit_error_unavailable">事件已不存在。</string>
+    <string name="event_edit_error_load">无法加载事件或条目。</string>
+    <string name="event_edit_error_title">请输入事件名称。</string>
+    <string name="event_edit_error_range">结束时间不能早于开始时间。</string>
+    <string name="event_edit_error_save">保存失败，请重试。</string>
+    <string name="event_edit_error_move">没有移动任何条目。请检查选择后重试。</string>
+    <string name="event_edit_error_status">无法更改归档状态，请重试。</string>
+    <string name="event_edit_reminder_warning">事件已更新，但部分提醒未能重新同步。</string>
+</resources>

@@ -2,6 +2,7 @@ package com.example.qqaihelper.ui
 
 import android.content.ContentValues
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.data.AppGraph
@@ -12,11 +13,14 @@ import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.data.ScheduleTime
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import android.os.Looper
+import kotlinx.coroutines.Job
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -176,6 +181,20 @@ class ScheduleViewModelTest {
     }
 
     @Test
+    fun searchUsesUnicodeCasefoldAndTreatsSearchTextAsLiteralAcrossAllFields() {
+        val title = graph.items.create(item("Straße \\_%' title", null), NOW)
+        val content = graph.items.create(item("Other", null).copy(content = "STRASSE \\_%' content"), NOW)
+        val app = graph.items.create(item("Other app", null).copy(sourceApp = "STRASSE \\_%' app"), NOW)
+        val sender = graph.items.create(item("Other sender", null).copy(sourceSender = "STRASSE \\_%' sender"), NOW)
+        graph.items.create(item("Strasse XY' distractor", null), NOW)
+
+        viewModel.search("STRASSE \\_%'")
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+
+        assertEquals(listOf(title, content, app, sender), awaitState().searchResults?.map { it.id })
+    }
+
+    @Test
     fun dateFilterUsesInclusiveStartAndExclusiveEnd() {
         val end = FUTURE + TimeUnit.DAYS.toMillis(1)
         graph.items.create(item("Before", null).copy(due = ScheduleTime.iso(FUTURE - 1)), NOW)
@@ -205,6 +224,58 @@ class ScheduleViewModelTest {
         shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
 
         assertEquals(listOf("Second"), awaitState().searchResults?.map { it.title })
+    }
+
+    @Test
+    fun newerSearchCancelsInFlightReadWithoutOverwritingNewResults() {
+        graph.items.create(item("first result", null), NOW)
+        val second = graph.items.create(item("second result", null), NOW)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        graph.close()
+        graph = AppGraph(context, object : Clock {
+            override fun now(): Long {
+                if (calls.incrementAndGet() == 1) {
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                return NOW
+            }
+        })
+        viewModel = ScheduleViewModel(graph)
+        try {
+            viewModel.search("first")
+            shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+            assertTrue("first read never started", entered.await(2, TimeUnit.SECONDS))
+            val firstRead = viewModel.viewModelScope.coroutineContext[Job]!!.children.single()
+
+            viewModel.search("second")
+            shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+            assertEquals(listOf(second), awaitState().searchResults?.map { it.id })
+            release.countDown()
+            awaitCondition { firstRead.isCompleted }
+            assertTrue("first read was not cancelled", firstRead.isCancelled)
+            assertEquals(listOf(second), viewModel.uiState.value?.searchResults?.map { it.id })
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun explicitReloadPreservesTextAndDatesAndRefreshesMatchesFromStorage() {
+        graph.items.create(item("matching outside date range", null).copy(due = ScheduleTime.iso(FUTURE - 1)), NOW)
+        graph.items.create(item("unrelated inside date range", null), NOW)
+        viewModel.search("matching")
+        viewModel.filterDates(FUTURE, FUTURE + TimeUnit.DAYS.toMillis(1))
+        assertEquals(emptyList<Item>(), awaitState().searchResults)
+
+        val added = graph.items.create(item("matching inside date range", null), NOW)
+        viewModel.loadSchedule()
+        awaitCondition { viewModel.uiState.value?.searchResults?.isNotEmpty() == true }
+        assertEquals("matching", viewModel.uiState.value?.searchQuery)
+        assertEquals(true, viewModel.uiState.value?.hasDateFilter)
+        assertEquals(listOf(added), viewModel.uiState.value?.searchResults?.map { it.id })
     }
 
     @Test

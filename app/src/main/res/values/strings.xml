@@ -9,6 +9,7 @@
     <string name="tab_settings">设置</string>
     <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>
     <string name="schedule_search_hint">搜索标题、内容或来源</string>
+    <string name="schedule_create_event">新建事件</string>
     <string name="schedule_search_dates">日期范围</string>
     <string name="schedule_search_clear_dates">清除日期</string>
     <string name="schedule_search_empty">没有匹配的条目</string>
@@ -105,7 +106,11 @@
 
     <!-- 数据备份 -->
     <string name="settings_card_backup">💾 数据备份</string>
-    <string name="settings_backup_desc">将备忘录和用户配置导出为 ZIP 文件；或从 ZIP 文件恢复。建议定期备份。</string>
+    <string name="settings_backup_desc">将日程、备忘和部分设置导出为 ZIP 文件，或从备份恢复。备份不包含 API 密钥。</string>
+    <string name="backup_replace_confirmation">恢复备份将替换当前的日程、备忘和备份中包含的设置。确定恢复吗？</string>
+    <string name="settings_import_legacy_memos">导入旧备忘</string>
+    <string name="backup_legacy_memos_success">旧备忘导入完成</string>
+    <string name="backup_legacy_memos_failure">无法读取旧备忘。请选择 memo_list.txt 或含有备忘的旧版 ZIP。</string>
     <string name="settings_export">📤 导出数据</string>
     <string name="settings_import">📥 导入数据</string>
     <string name="backup_export_success">✅ 导出成功</string>

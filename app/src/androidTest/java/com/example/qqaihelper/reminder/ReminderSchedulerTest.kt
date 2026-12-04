@@ -18,16 +18,20 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ReminderSchedulerTest {
     private lateinit var context: Context
+    private val itemIds = mutableListOf<Long>()
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        clearAlarm(TEST_ITEM_ID)
     }
 
     @After
     fun tearDown() {
-        clearAlarm(TEST_ITEM_ID)
+        val graph = com.example.qqaihelper.HomeActivity.graphFor(context)
+        itemIds.forEach { id ->
+            graph.items.softDelete(id, System.currentTimeMillis())
+            ReminderScheduler(context).reconcile(id)
+        }
     }
 
     @Test
@@ -54,7 +58,7 @@ class ReminderSchedulerTest {
         scheduler.sync(item(type = ItemType.TASK, dueEpoch = System.currentTimeMillis() + DAY))
         assertNotNull(pendingAlarm())
 
-        scheduler.cancel(TEST_ITEM_ID)
+        scheduler.cancel(itemIds.last())
 
         assertNull("cancel must remove the AlarmManager PendingIntent", pendingAlarm())
     }
@@ -62,8 +66,7 @@ class ReminderSchedulerTest {
     @Test
     fun doneTaskDoesNotScheduleAlarm() {
         val scheduler = ReminderScheduler(context)
-        val done = item(type = ItemType.TASK, dueEpoch = System.currentTimeMillis() + DAY)
-            .copy(done = true)
+        val done = item(type = ItemType.TASK, dueEpoch = System.currentTimeMillis() + DAY, done = true)
 
         scheduler.sync(done)
 
@@ -81,38 +84,29 @@ class ReminderSchedulerTest {
 
     private fun pendingAlarm(): PendingIntent? = PendingIntent.getBroadcast(
         context,
-        TEST_ITEM_ID.hashCode(),
-        reminderIntent(),
+        itemIds.last().hashCode(),
+        reminderIntent(itemIds.last()),
         PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun clearAlarm(itemId: Long) {
-        val pending = PendingIntent.getBroadcast(
-            context,
-            itemId.hashCode(),
-            reminderIntent(itemId),
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        ) ?: return
-        context.getSystemService(android.app.AlarmManager::class.java).cancel(pending)
-        pending.cancel()
-    }
-
-    private fun reminderIntent(itemId: Long = TEST_ITEM_ID): Intent =
+    private fun reminderIntent(itemId: Long): Intent =
         Intent(ReminderScheduler.ACTION_REMINDER)
             .setPackage(context.packageName)
+            .setClass(context, ReminderReceiver::class.java)
             .setData(android.net.Uri.parse("qqaihelper://reminder/$itemId"))
 
-    private fun item(type: ItemType, dueEpoch: Long): Item = Item(
-        id = TEST_ITEM_ID,
+    private fun item(type: ItemType, dueEpoch: Long, done: Boolean = false): Item {
+        val item = Item(
+        id = 0,
         eventId = null,
         type = type,
         title = "提交作业",
-        due = java.time.Instant.ofEpochMilli(dueEpoch).toString(),
+        due = com.example.qqaihelper.data.ScheduleTime.iso(dueEpoch),
         dueInferred = false,
         dueRaw = null,
         nextOccurrence = null,
         rrule = null,
-        done = false,
+        done = done,
         content = null,
         sourceItems = null,
         mergedInto = null,
@@ -123,10 +117,13 @@ class ReminderSchedulerTest {
         aiCreated = false,
         createdAt = "2026-01-01T00:00:00.000Z",
         updatedAt = null
-    )
+        )
+        val id = com.example.qqaihelper.HomeActivity.graphFor(context).items.create(item, System.currentTimeMillis())
+        itemIds += id
+        return item.copy(id = id)
+    }
 
     private companion object {
-        const val TEST_ITEM_ID = 41001L
         val DAY: Long = TimeUnit.DAYS.toMillis(1)
     }
 }

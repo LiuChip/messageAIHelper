@@ -24,10 +24,15 @@ class MaintenanceWorker(
             val helper = ScheduleDbHelper(applicationContext)
             try {
                 val repository = MaintenanceRepository(helper, ZoneId.systemDefault())
-                val changed = repository.maintain(System.currentTimeMillis()) { advancedIds ->
+                val changed = repository.maintain(System.currentTimeMillis()) { affectedTaskIds ->
                     val scheduler = com.example.qqaihelper.reminder.ReminderScheduler(applicationContext)
-                    val items = ItemRepository(helper)
-                    advancedIds.forEach { id -> items.get(id)?.let(scheduler::sync) }
+                    affectedTaskIds.forEach { id ->
+                        try {
+                            scheduler.reconcile(id)
+                        } catch (error: Exception) {
+                            AppLogger.e("维护已提交，提醒 $id 同步失败: ${error.javaClass.simpleName}")
+                        }
+                    }
                 }
                 AppLogger.d("✅ 每日维护完成，变更 $changed 行")
                 Result.success()

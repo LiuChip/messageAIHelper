@@ -6,8 +6,10 @@ import com.example.qqaihelper.ai.AnalysisCoordinator
 import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.ai.DeferredLlmClient
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
+import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.ReminderScheduler
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,6 +91,13 @@ class AppGraph(
             } catch (error: Exception) {
                 // 调度失败不阻断启动：WorkManager 会随下次冷启动重试。
                 AppLogger.e("每日维护调度失败: ${error.message}")
+            }
+            try {
+                withContext(Dispatchers.IO) { ReminderRecoveryWorker.enqueueIfPending(appContext, helper) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLogger.e("还原后提醒恢复调度失败: ${error.javaClass.simpleName}")
             }
             coldStartDone.set(true)
             migration

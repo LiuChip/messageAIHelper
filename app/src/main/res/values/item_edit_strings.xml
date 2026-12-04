@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="item_edit_heading">编辑条目</string>
+    <string name="item_edit_title">标题</string>
+    <string name="item_edit_type">类型</string>
+    <string name="item_edit_schedule">日程</string>
+    <string name="item_edit_task">任务</string>
+    <string name="item_edit_memo">备忘</string>
+    <string name="item_edit_due">截止时间</string>
+    <string name="item_edit_date">选择日期</string>
+    <string name="item_edit_time">选择时间</string>
+    <string name="item_edit_confirm_due">时间待确认</string>
+    <string name="item_edit_confirm_heading">确认截止时间</string>
+    <string name="item_edit_due_source">时间原文：%1$s</string>
+    <string name="item_edit_today">今天</string>
+    <string name="item_edit_tomorrow">明天</string>
+    <string name="item_edit_week">本周</string>
+    <string name="item_edit_conflict">此条目已被修改，且与本次编辑冲突。请重新打开并核对最新内容。</string>
+    <string name="item_edit_recurrence_invalid">从该截止时间起没有可用的重复日期，请选择其他时间。</string>
+    <string name="item_edit_month">一个月内</string>
+    <string name="item_edit_six_months">保留半年</string>
+    <string name="item_edit_event">所属事件</string>
+    <string name="item_edit_uncategorized">未归类</string>
+    <string name="item_edit_content">内容</string>
+    <string name="item_edit_save">保存</string>
+    <string name="item_edit_close">取消</string>
+    <string name="item_edit_loading">正在加载条目…</string>
+    <string name="item_edit_saving">正在保存…</string>
+    <string name="item_edit_unavailable">此条目已不存在或无法编辑。</string>
+    <string name="item_edit_load_failed">无法加载条目。请重新打开。</string>
+    <string name="item_edit_title_required">请输入标题。</string>
+    <string name="item_edit_due_required">请选择有效的截止时间。</string>
+    <string name="item_edit_event_invalid">所选事件已不可用，请选择其他事件或未归类。</string>
+    <string name="item_edit_save_failed">未能保存条目。请重试。</string>
+    <string name="item_edit_reminder_failed">条目已保存，但未能同步系统提醒。</string>
+</resources>

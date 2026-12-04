@@ -41,6 +41,32 @@ class LegacyMemoMigrator(
         }
     }
 
+    /** Imports selected legacy text into an existing database and leaves the document intact. */
+    fun importText(text: String): Int {
+        val due = iso(Instant.ofEpochMilli(clock.now() + INFERRED_DUE_OFFSET_MS))
+        val memos = MemoParser.splitMemos(text).distinct()
+        val db = helper.writableDatabase
+        var count = 0
+        db.beginTransaction()
+        try {
+            for (memo in memos) {
+                val exists = db.rawQuery(
+                    "SELECT 1 FROM item WHERE ai_created = 0 AND due_raw = ? LIMIT 1",
+                    arrayOf(memo)
+                ).use { it.moveToFirst() }
+                if (exists) continue
+                val values = itemValues(memo, due)
+                beforeInsert(values)
+                db.insertOrThrow("item", null, values)
+                count++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return count
+    }
+
     private fun migrateLocked(): MigrationResult {
         if (context.getDatabasePath(ScheduleDbHelper.DATABASE_NAME).exists()) {
             return MigrationResult(0, emptyList())

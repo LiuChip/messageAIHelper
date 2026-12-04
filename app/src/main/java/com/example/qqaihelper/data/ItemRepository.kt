@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.icu.lang.UCharacter
 import com.example.qqaihelper.reminder.ReminderStore
 
 /**
@@ -55,13 +56,9 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
     fun search(text: String, from: Long? = null, until: Long? = null): List<Item> {
         val conditions = mutableListOf("deleted_at IS NULL", "merged_into IS NULL")
         val args = mutableListOf<String>()
-        val query = text.trim()
-        if (query.isNotEmpty()) {
-            val pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            val fields = listOf("title", "content", "source_app", "source_sender")
-            conditions += fields.joinToString(" OR ", "(", ")") { "$it LIKE ? ESCAPE '\\'" }
-            fields.forEach { args += pattern }
-        }
+        val query = UCharacter.foldCase(text.trim(), true)
+        fun matches(value: String?): Boolean =
+            value != null && UCharacter.foldCase(value, true).contains(query)
         if (from != null) {
             conditions += "due >= ?"
             args += ScheduleTime.iso(from)
@@ -72,7 +69,16 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
         }
         val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY due, id"
         return helper.readableDatabase.rawQuery(sql, args.toTypedArray()).use { cursor ->
-            buildList { while (cursor.moveToNext()) add(mapItem(cursor)) }
+            // SQLite LIKE only folds ASCII; scan all date/visibility candidates in order.
+            val fields = listOf("title", "content", "source_app", "source_sender")
+                .map(cursor::getColumnIndexOrThrow)
+            buildList {
+                while (cursor.moveToNext()) {
+                    if (query.isEmpty() || fields.any { matches(cursor.getString(it)) }) {
+                        add(mapItem(cursor))
+                    }
+                }
+            }
         }
     }
 
@@ -104,6 +110,22 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             EventArchiveRefresher.refresh(db, previousEventId, now)
             EventArchiveRefresher.refresh(db, item.eventId, now)
             ReminderStore.record(db, item, now)
+        }
+    }
+
+    /** Applies an editor's changes to the latest available row in a single transaction. */
+    internal fun editAvailable(id: Long, now: Long, edit: (Item) -> Item): List<Long>? {
+        val db = helper.writableDatabase
+        return db.inTransaction {
+            val current = load(db, id)
+            if (current == null || current.deletedAt != null || current.mergedInto != null) {
+                return@inTransaction null
+            }
+            val edited = edit(current)
+            if (edited != current) {
+                update(edited.copy(aiCreated = false, updatedAt = ScheduleTime.iso(now)), now)
+            }
+            listOfNotNull(current.eventId, edited.eventId).distinct()
         }
     }
 

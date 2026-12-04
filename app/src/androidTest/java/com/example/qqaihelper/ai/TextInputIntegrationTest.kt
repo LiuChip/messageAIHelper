@@ -305,6 +305,7 @@ class TextInputIntegrationTest {
         itemId.hashCode(),
         Intent(ReminderScheduler.ACTION_REMINDER)
             .setPackage(context.packageName)
+            .setClass(context, com.example.qqaihelper.reminder.ReminderReceiver::class.java)
             .setData(android.net.Uri.parse("qqaihelper://reminder/$itemId"))
             .putExtra(ReminderScheduler.EXTRA_ITEM_ID, itemId),
         PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE

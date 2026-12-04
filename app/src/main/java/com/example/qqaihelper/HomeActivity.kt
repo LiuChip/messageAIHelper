@@ -71,18 +71,15 @@ class HomeActivity : BaseActivity() {
         ReminderNotifier.createChannel(this)
 
         val bottomNav = findViewById<BottomNavigationView>(R.id.bottomNav)
+        val selectedTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.schedule) ?: R.id.schedule
+        bottomNav.selectedItemId = selectedTab
+        val initialFragment = fragmentFor(selectedTab)
+        // Only install the initial fragment when there is no state to restore. Replacing a
+        // restored fragment here would discard its child dialogs and in-flight view state.
+        if (savedInstanceState == null) showFragment(initialFragment)
         bottomNav.setOnItemSelectedListener { item ->
             showFragment(fragmentFor(item.itemId))
             true
-        }
-
-        val selectedTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.schedule) ?: R.id.schedule
-        // selectedItemId 会同步触发 listener；首次启动时避免在 onCreate 提前替换
-        // 默认 fragment，统一走 showFragment 建立初始状态。
-        if (bottomNav.selectedItemId != selectedTab) {
-            bottomNav.selectedItemId = selectedTab
-        } else if (selectedTab == R.id.schedule) {
-            showFragment(ScheduleFragment())
         }
     }
 

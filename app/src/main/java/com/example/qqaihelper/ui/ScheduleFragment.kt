@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.core.util.Pair
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -47,8 +48,16 @@ class ScheduleFragment : Fragment() {
     ): View = inflater.inflate(R.layout.fragment_schedule, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        scheduleAdapter = ScheduleAdapter(viewModel::setDone)
-        val resultsAdapter = ScheduleItemAdapter(viewModel::setDone)
+        val openItem: (Long, Boolean) -> Unit = { itemId, confirmInferred ->
+            startActivity(ItemEditActivity.createIntent(requireContext(), itemId, confirmInferred))
+        }
+        scheduleAdapter = ScheduleAdapter(viewModel::setDone, openItem) { eventId ->
+            startActivity(EventEditActivity.newIntent(requireContext(), eventId))
+        }
+        view.findViewById<MaterialButton>(R.id.scheduleCreateEvent).setOnClickListener {
+            startActivity(EventEditActivity.newIntent(requireContext()))
+        }
+        val resultsAdapter = ScheduleItemAdapter(viewModel::setDone, openItem)
         val list = view.findViewById<RecyclerView>(R.id.scheduleList).apply {
             layoutManager = LinearLayoutManager(requireContext())
             adapter = scheduleAdapter
@@ -57,20 +66,18 @@ class ScheduleFragment : Fragment() {
         val audit = view.findViewById<TextView>(R.id.todayAudit)
         val clearDates = view.findViewById<MaterialButton>(R.id.scheduleSearchClearDates)
         clearDates.setOnClickListener { viewModel.filterDates(null, null) }
+        @Suppress("UNCHECKED_CAST")
+        val restoredPicker = childFragmentManager.findFragmentByTag(DATE_PICKER_TAG)
+            as? MaterialDatePicker<Pair<Long, Long>>
+        restoredPicker?.let(::bindDatePicker)
         view.findViewById<MaterialButton>(R.id.scheduleSearchDates).setOnClickListener {
-            MaterialDatePicker.Builder.dateRangePicker()
-                .setTitleText(R.string.schedule_search_dates)
-                .build().apply {
-                    addOnPositiveButtonClickListener { range ->
-                        val zone = ZoneId.systemDefault()
-                        val first = Instant.ofEpochMilli(range.first).atOffset(ZoneOffset.UTC).toLocalDate()
-                        val last = Instant.ofEpochMilli(range.second).atOffset(ZoneOffset.UTC).toLocalDate()
-                        viewModel.filterDates(
-                            first.atStartOfDay(zone).toInstant().toEpochMilli(),
-                            last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                        )
-                    }
-                }.show(childFragmentManager, "scheduleDateRange")
+            if (childFragmentManager.findFragmentByTag(DATE_PICKER_TAG) == null) {
+                val picker = MaterialDatePicker.Builder.dateRangePicker()
+                    .setTitleText(R.string.schedule_search_dates)
+                    .build()
+                bindDatePicker(picker)
+                picker.showNow(childFragmentManager, DATE_PICKER_TAG)
+            }
         }
         viewModel.uiState.observe(viewLifecycleOwner) { state ->
             val results = state.searchResults
@@ -117,6 +124,23 @@ class ScheduleFragment : Fragment() {
                 }
             }
         )
+    }
+
+    private fun bindDatePicker(picker: MaterialDatePicker<Pair<Long, Long>>) {
+        picker.clearOnPositiveButtonClickListeners()
+        picker.addOnPositiveButtonClickListener { range ->
+            val zone = ZoneId.systemDefault()
+            val first = Instant.ofEpochMilli(range.first).atOffset(ZoneOffset.UTC).toLocalDate()
+            val last = Instant.ofEpochMilli(range.second).atOffset(ZoneOffset.UTC).toLocalDate()
+            viewModel.filterDates(
+                first.atStartOfDay(zone).toInstant().toEpochMilli(),
+                last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            )
+        }
+    }
+
+    private companion object {
+        const val DATE_PICKER_TAG = "scheduleDateRange"
     }
 
     override fun onResume() {

@@ -51,6 +51,21 @@ class LegacyMemoMigratorTest {
     }
 
     @Test
+    fun selectedLegacyDocumentImportsIntoExistingDatabaseOnce() {
+        helper.writableDatabase
+        val raw = "来源: QQ\n摘要: 旧备忘\n内容: 保留的正文"
+        val source = File(tempDir, "memo_list.txt").apply { writeText(raw) }
+        val migrator = LegacyMemoMigrator(context, helper, fixedClock())
+
+        assertEquals(1, migrator.importText(source.readText()))
+        assertEquals(0, migrator.importText(source.readText()))
+        assertEquals(raw, source.readText())
+        val row = readItems(helper.readableDatabase).single()
+        assertEquals(raw, row["due_raw"])
+        assertEquals("旧备忘", row["title"])
+    }
+
+    @Test
     fun migratesAllFieldsAndRenamesSource() {
         val firstRaw = memo(
             source = "QQ",

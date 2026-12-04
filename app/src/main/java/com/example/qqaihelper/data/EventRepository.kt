@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.example.qqaihelper.reminder.ReminderStore
+import java.util.UUID
 
 /**
  * 事件容器的一行汇总，直接来自 `v_event_summary` 视图（DESIGN.md:1256-1266）。
@@ -33,22 +35,28 @@ data class EventSummary(
  */
 class EventRepository(private val helper: SQLiteOpenHelper) {
 
-    /** 新建事件容器；空容器保持 active（design-notes:105）。返回 rowId。 */
+    /** 新建手工容器；开始、结束时间均可空，也不从条目推导。 */
+    fun createManual(title: String, startAt: Long?, endAt: Long?, now: Long): Long {
+        validateDetails(title, startAt, endAt)
+        val timestamp = ScheduleTime.iso(now)
+        val db = helper.writableDatabase
+        return db.inTransaction {
+            val event = Event(
+                id = 0, title = title.trim(), category = null, status = "active",
+                startAt = startAt?.let(ScheduleTime::iso), endAt = endAt?.let(ScheduleTime::iso),
+                mergedFrom = null, createdAt = timestamp, updatedAt = timestamp
+            )
+            val id = insertEvent(db, event)
+            audit(db, "event_create", beginAudit(db, timestamp), timestamp, eventReason(id))
+            id
+        }
+    }
+
+    /** 兼容现有调用方的容器创建；空容器保持原状态（design-notes:105）。 */
     fun create(event: Event, now: Long): Long {
         val db = helper.writableDatabase
         return db.inTransaction {
-            val values = ContentValues().apply {
-                if (event.id != 0L) put("id", event.id)
-                put("title", event.title)
-                put("category", event.category)
-                put("status", event.status)
-                put("start_at", event.startAt)
-                put("end_at", event.endAt)
-                put("merged_from", event.mergedFrom)
-                put("created_at", event.createdAt)
-                put("updated_at", event.updatedAt)
-            }
-            val id = db.insertOrThrow("event", null, values)
+            val id = insertEvent(db, event)
             EventArchiveRefresher.refresh(db, id, now)
             id
         }
@@ -62,87 +70,194 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
             if (cursor.moveToFirst()) mapEvent(cursor) else null
         }
 
-    /** 改名。 */
+    /** 改名，不改动日期。 */
     fun rename(id: Long, title: String, now: Long) {
-        val db = helper.writableDatabase
-        val values = ContentValues().apply {
-            put("title", title)
-            put("updated_at", ScheduleTime.iso(now))
-        }
-        val updated = db.update("event", values, "id = ?", arrayOf(id.toString()))
-        check(updated == 1) { "Event $id not found for rename" }
+        updateEvent(id, "event_rename", now, ContentValues().apply { put("title", title) })
+    }
+
+    fun updateDetails(id: Long, title: String, startAt: Long?, endAt: Long?, now: Long) {
+        validateDetails(title, startAt, endAt)
+        updateEvent(id, "event_update", now, ContentValues().apply {
+            put("title", title.trim())
+            put("start_at", startAt?.let(ScheduleTime::iso))
+            put("end_at", endAt?.let(ScheduleTime::iso))
+        })
     }
 
     /** 把条目挂到事件下；事件不存在时外键拒绝并回滚。 */
     fun attach(itemId: Long, eventId: Long, now: Long) {
-        val db = helper.writableDatabase
-        db.inTransaction {
-            val previousEventId = eventIdOf(db, itemId)
-            val values = ContentValues().apply {
-                put("event_id", eventId)
-                put("updated_at", ScheduleTime.iso(now))
-            }
-            val updated = db.update("item", values, "id = ?", arrayOf(itemId.toString()))
-            check(updated == 1) { "Item $itemId not found for attach" }
-            EventArchiveRefresher.refresh(db, previousEventId, now)
-            EventArchiveRefresher.refresh(db, eventId, now)
-        }
+        moveItems(listOf(itemId), eventId, now, "event_attach_item", null)
     }
 
     /** 把条目摘出事件（回到未归类）。 */
     fun detach(itemId: Long, now: Long) {
-        val db = helper.writableDatabase
-        db.inTransaction {
-            val previousEventId = eventIdOf(db, itemId)
-            val values = ContentValues().apply {
-                putNull("event_id")
-                put("updated_at", ScheduleTime.iso(now))
-            }
-            val updated = db.update("item", values, "id = ?", arrayOf(itemId.toString()))
-            check(updated == 1) { "Item $itemId not found for detach" }
-            EventArchiveRefresher.refresh(db, previousEventId, now)
-        }
+        moveItems(listOf(itemId), null, now, "event_detach_item", null)
     }
 
-    /** 手动归档（用户覆盖自动判定）。 */
-    fun archive(id: Long, now: Long) = setStatus(id, "archived", now)
+    data class MoveResult(val itemIds: Set<Long>, val reminderItemIds: Set<Long>)
 
-    /** 取消归档（可逆）。 */
-    fun unarchive(id: Long, now: Long) = setStatus(id, "active", now)
+    /** One destination, including null (uncategorized); all moves and their audit commit together. */
+    fun moveItems(itemIds: Collection<Long>, destinationEventId: Long?, now: Long): MoveResult =
+        moveItems(itemIds, destinationEventId, now, "event_move_item", null)
+
+    /** Reject a stale selection if any row has moved since the picker loaded it. */
+    internal fun moveSelectedItems(sources: Map<Long, Long?>, destinationEventId: Long?, now: Long): MoveResult =
+        moveItems(sources.keys, destinationEventId, now, "event_move_item", sources)
+
+    /** 手动归档（用户覆盖自动判定）。 */
+    fun archive(id: Long, now: Long) {
+        setArchived(id, true, now)
+    }
+
+    /** 取消归档并恢复自动判定。 */
+    fun unarchive(id: Long, now: Long) {
+        setArchived(id, false, now)
+    }
+
+    /** Returns the child task IDs to reconcile with AlarmManager after commit. */
+    internal fun setArchived(id: Long, archived: Boolean, now: Long): List<Long> = updateEvent(
+        id, if (archived) EVENT_ARCHIVE_ACTION else EVENT_UNARCHIVE_ACTION, now,
+        ContentValues().apply { put("status", if (archived) "archived" else "active") },
+        updateReminders = true
+    )
 
     /** 全部事件的汇总行（日程页分组数据源），按 id 排序。 */
     fun listWithSummary(): List<EventSummary> =
-        helper.readableDatabase.rawQuery(
-            """SELECT id, title, category, status, start_at, end_at,
-                      COALESCE(item_count, 0), COALESCE(schedule_count, 0),
-                      COALESCE(task_count, 0), COALESCE(task_done, 0), COALESCE(task_open, 0)
-               FROM v_event_summary ORDER BY id""",
-            null
-        ).use { cursor ->
+        helper.readableDatabase.rawQuery("$SUMMARY_SELECT ORDER BY id", null).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(mapSummary(cursor))
             }
         }
 
-    // ==================== internal ====================
-
-    private fun setStatus(id: Long, status: String, now: Long) {
-        val db = helper.writableDatabase
-        val values = ContentValues().apply {
-            put("status", status)
-            put("updated_at", ScheduleTime.iso(now))
+    internal fun getSummary(id: Long): EventSummary? =
+        helper.readableDatabase.rawQuery("$SUMMARY_SELECT WHERE id = ?", arrayOf(id.toString())).use { cursor ->
+            if (cursor.moveToFirst()) mapSummary(cursor) else null
         }
-        val updated = db.update("event", values, "id = ?", arrayOf(id.toString()))
-        check(updated == 1) { "Event $id not found for status change" }
+
+    internal data class MoveCandidate(val id: Long, val title: String, val sourceTitle: String?, val sourceEventId: Long?)
+
+    /** Read only the fields displayed in the picker; allow correcting expired or archived items. */
+    internal fun moveCandidates(eventId: Long, movingIn: Boolean): List<MoveCandidate> {
+        val membership = if (movingIn) "(event_id IS NULL OR event_id != ?)" else "event_id = ?"
+        return helper.readableDatabase.rawQuery(
+            """SELECT id, title, event_title, event_id FROM v_joined_item
+               WHERE $MOVABLE_ITEM AND $membership ORDER BY COALESCE(next_occurrence, due), id""",
+            arrayOf(eventId.toString())
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val sourceEventId = if (cursor.isNull(3)) null else cursor.getLong(3)
+                    add(MoveCandidate(cursor.getLong(0), cursor.getString(1), cursor.getString(2), sourceEventId))
+                }
+            }
+        }
     }
 
-    private fun eventIdOf(db: SQLiteDatabase, itemId: Long): Long? =
-        db.rawQuery("SELECT event_id FROM item WHERE id = ?", arrayOf(itemId.toString()))
-            .use { cursor ->
-                if (!cursor.moveToFirst()) return@use null
-                val index = cursor.getColumnIndexOrThrow("event_id")
-                if (cursor.isNull(index)) null else cursor.getLong(index)
+    // ==================== internal ====================
+
+    private fun insertEvent(db: SQLiteDatabase, event: Event): Long =
+        db.insertOrThrow("event", null, ContentValues().apply {
+            if (event.id != 0L) put("id", event.id)
+            put("title", event.title)
+            put("category", event.category)
+            put("status", event.status)
+            put("start_at", event.startAt)
+            put("end_at", event.endAt)
+            put("merged_from", event.mergedFrom)
+            put("created_at", event.createdAt)
+            put("updated_at", event.updatedAt)
+        })
+
+    private fun validateDetails(title: String, startAt: Long?, endAt: Long?) {
+        require(title.isNotBlank()) { "Event title must not be blank" }
+        require(startAt == null || endAt == null || startAt <= endAt) { "Event end must not precede start" }
+    }
+
+    private fun updateEvent(
+        id: Long, action: String, now: Long, values: ContentValues, updateReminders: Boolean = false
+    ): List<Long> {
+        val db = helper.writableDatabase
+        val timestamp = ScheduleTime.iso(now)
+        values.put("updated_at", timestamp)
+        return db.inTransaction {
+            val updated = db.update("event", values, "id = ?", arrayOf(id.toString()))
+            check(updated == 1) { "Event $id not found for $action" }
+            audit(db, action, beginAudit(db, timestamp), timestamp, eventReason(id))
+            if (updateReminders) ReminderStore.recordEvent(db, id, now) else emptyList()
+        }
+    }
+
+    private fun moveItems(
+        itemIds: Collection<Long>, destinationEventId: Long?, now: Long, action: String,
+        expectedSources: Map<Long, Long?>?
+    ): MoveResult {
+        if (itemIds.isEmpty()) return MoveResult(emptySet(), emptySet())
+        val db = helper.writableDatabase
+        val timestamp = ScheduleTime.iso(now)
+        return db.inTransaction {
+            val affectedEvents = mutableSetOf<Long>()
+            val movedItems = mutableSetOf<Long>()
+            val values = ContentValues().apply {
+                put("event_id", destinationEventId)
+                put("ai_created", 0)
+                put("updated_at", timestamp)
             }
+            var transactionId: String? = null
+            for (itemId in itemIds.distinct()) {
+                val sourceEventId = liveEventIdOf(db, itemId)
+                if (expectedSources != null) {
+                    check(sourceEventId == expectedSources.getValue(itemId)) { "Item $itemId changed event while editing" }
+                }
+                if (sourceEventId == destinationEventId) continue
+                val updated = db.update("item", values, "id = ? AND $MOVABLE_ITEM", arrayOf(itemId.toString()))
+                check(updated == 1) { "Item $itemId no longer available to move" }
+                val tx = transactionId ?: beginAudit(db, timestamp).also { transactionId = it }
+                audit(db, action, tx, timestamp, "from_event=$sourceEventId;to_event=$destinationEventId", itemId)
+                movedItems += itemId
+                sourceEventId?.let { affectedEvents += it }
+                destinationEventId?.let { affectedEvents += it }
+            }
+            val reminderItems = movedItems.toMutableSet()
+            for (eventId in affectedEvents) {
+                if (EventArchiveRefresher.refresh(db, eventId, now)) {
+                    reminderItems += ReminderStore.eventTaskIds(db, eventId)
+                }
+            }
+            for (itemId in reminderItems) ReminderStore.record(db, itemId, now)
+            MoveResult(movedItems, reminderItems)
+        }
+    }
+
+    private fun liveEventIdOf(db: SQLiteDatabase, itemId: Long): Long? =
+        db.rawQuery("SELECT event_id FROM item WHERE id = ? AND $MOVABLE_ITEM", arrayOf(itemId.toString()))
+            .use { cursor ->
+                check(cursor.moveToFirst()) { "Item $itemId no longer available to move" }
+                if (cursor.isNull(0)) null else cursor.getLong(0)
+            }
+
+    private fun beginAudit(db: SQLiteDatabase, timestamp: String): String {
+        val id = UUID.randomUUID().toString()
+        db.insertOrThrow("change_transaction", null, ContentValues().apply {
+            put("id", id)
+            put("status", "applied")
+            put("created_at", timestamp)
+            put("applied_at", timestamp)
+        })
+        return id
+    }
+
+    private fun audit(
+        db: SQLiteDatabase, action: String, transactionId: String, timestamp: String,
+        reason: String, itemId: Long? = null
+    ) {
+        db.insertOrThrow("audit_log", null, ContentValues().apply {
+            put("action", action)
+            put("item_id", itemId)
+            put("transaction_id", transactionId)
+            put("reason", reason)
+            put("created_at", timestamp)
+        })
+    }
 
     private fun mapEvent(cursor: Cursor): Event = Event(
         id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
@@ -174,4 +289,19 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
         val index = cursor.getColumnIndexOrThrow(column)
         return if (cursor.isNull(index)) null else cursor.getString(index)
     }
+
+    companion object {
+        private const val MOVABLE_ITEM = "deleted_at IS NULL AND merged_into IS NULL"
+        private val SUMMARY_SELECT = """
+            SELECT id, title, category, status, start_at, end_at,
+                   COALESCE(item_count, 0), COALESCE(schedule_count, 0),
+                   COALESCE(task_count, 0), COALESCE(task_done, 0), COALESCE(task_open, 0)
+            FROM v_event_summary
+        """.trimIndent()
+    }
 }
+
+internal const val EVENT_ARCHIVE_ACTION = "event_archive"
+internal const val EVENT_UNARCHIVE_ACTION = "event_unarchive"
+internal const val EVENT_REASON_PREFIX = "event_id="
+private fun eventReason(eventId: Long): String = "$EVENT_REASON_PREFIX$eventId"

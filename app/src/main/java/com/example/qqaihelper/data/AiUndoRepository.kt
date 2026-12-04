@@ -78,9 +78,9 @@ class AiUndoRepository(
                 }
             }
         }
-        // AlarmManager is an IPC side effect: only cancel after the DB commit.
+        // AlarmManager is an IPC side effect: reconcile only after the DB commit.
         alarmIds.forEach { id ->
-            runCatching { scheduler.cancel(id) }
+            runCatching { scheduler.reconcile(id) }
                 .onFailure { Log.e(TAG, "撤销已提交的提醒清理失败 itemId=$id", it) }
         }
         return undone

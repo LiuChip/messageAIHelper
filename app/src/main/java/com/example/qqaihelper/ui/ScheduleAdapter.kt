@@ -18,7 +18,9 @@ import java.time.Instant
 import java.util.Date
 
 class ScheduleAdapter(
-    private val onDoneChanged: (id: Long, done: Boolean) -> Unit
+    private val onDoneChanged: (id: Long, done: Boolean) -> Unit,
+    private val onItemSelected: ((Long, Boolean) -> Unit)? = null,
+    private val onEventSelected: ((Long) -> Unit)? = null
 ) : ListAdapter<EventGroup, ScheduleAdapter.EventViewHolder>(EventDiff) {
 
     init {
@@ -29,7 +31,7 @@ class ScheduleAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EventViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_event, parent, false)
-        return EventViewHolder(view, onDoneChanged)
+        return EventViewHolder(view, onDoneChanged, onItemSelected, onEventSelected)
     }
 
     override fun onBindViewHolder(holder: EventViewHolder, position: Int) {
@@ -38,12 +40,14 @@ class ScheduleAdapter(
 
     class EventViewHolder(
         view: View,
-        onDoneChanged: (id: Long, done: Boolean) -> Unit
+        onDoneChanged: (id: Long, done: Boolean) -> Unit,
+        onItemSelected: ((Long, Boolean) -> Unit)?,
+        private val onEventSelected: ((Long) -> Unit)?
     ) : RecyclerView.ViewHolder(view) {
         private val title: TextView = view.findViewById(R.id.eventTitle)
         private val status: Chip = view.findViewById(R.id.eventStatus)
         private val summary: TextView = view.findViewById(R.id.eventSummary)
-        private val itemsAdapter = ScheduleItemAdapter(onDoneChanged)
+        private val itemsAdapter = ScheduleItemAdapter(onDoneChanged, onItemSelected)
 
         init {
             view.findViewById<RecyclerView>(R.id.eventItems).apply {
@@ -56,6 +60,11 @@ class ScheduleAdapter(
         fun bind(group: EventGroup) {
             val event = group.event
             title.text = event?.title ?: itemView.context.getString(R.string.schedule_uncategorized)
+            val openEvent = onEventSelected
+            title.setOnClickListener(if (event != null && openEvent != null) View.OnClickListener {
+                openEvent(event.id)
+            } else null)
+            title.isClickable = event != null && openEvent != null
             status.visibility = if (event == null) View.GONE else View.VISIBLE
             status.text = when (event?.status) {
                 "active" -> itemView.context.getString(R.string.schedule_event_active)
@@ -86,7 +95,8 @@ class ScheduleAdapter(
 }
 
 internal class ScheduleItemAdapter(
-    private val onDoneChanged: (id: Long, done: Boolean) -> Unit
+    private val onDoneChanged: (id: Long, done: Boolean) -> Unit,
+    private val onItemSelected: ((Long, Boolean) -> Unit)? = null
 ) : ListAdapter<Item, ScheduleItemAdapter.ItemViewHolder>(ItemDiff) {
 
     init {
@@ -101,17 +111,26 @@ internal class ScheduleItemAdapter(
     }
 
     override fun onBindViewHolder(holder: ItemViewHolder, position: Int) {
-        holder.bind(getItem(position), onDoneChanged)
+        holder.bind(getItem(position), onDoneChanged, onItemSelected)
     }
 
     class ItemViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         private val title: TextView = view.findViewById(R.id.scheduleItemTitle)
         private val due: TextView = view.findViewById(R.id.scheduleItemDue)
+        private val dueRaw: TextView = view.findViewById(R.id.scheduleItemDueRaw)
         private val type: Chip = view.findViewById(R.id.scheduleItemType)
         private val done: CheckBox = view.findViewById(R.id.scheduleItemDone)
         private val inferred: Chip = view.findViewById(R.id.scheduleItemInferred)
 
-        fun bind(item: Item, onDoneChanged: (id: Long, done: Boolean) -> Unit) {
+        fun bind(item: Item, onDoneChanged: (id: Long, done: Boolean) -> Unit, onItemSelected: ((Long, Boolean) -> Unit)?) {
+            itemView.setOnClickListener(onItemSelected?.let { openItem ->
+                View.OnClickListener { openItem(item.id, false) }
+            })
+            itemView.isClickable = onItemSelected != null
+            inferred.setOnClickListener(onItemSelected?.let { openItem ->
+                View.OnClickListener { openItem(item.id, true) }
+            })
+            inferred.isClickable = onItemSelected != null
             title.text = item.title
             due.text = item.due?.let { text ->
                 runCatching {
@@ -132,6 +151,9 @@ internal class ScheduleItemAdapter(
             done.isChecked = item.done
             done.setOnCheckedChangeListener { _, checked -> onDoneChanged(item.id, checked) }
             inferred.visibility = if (item.dueInferred) View.VISIBLE else View.GONE
+            val original = item.dueRaw?.takeIf { item.dueInferred && it.isNotBlank() }
+            dueRaw.text = original?.let { dueRaw.context.getString(R.string.item_edit_due_source, it) }.orEmpty()
+            dueRaw.visibility = if (original == null) View.GONE else View.VISIBLE
         }
     }
 

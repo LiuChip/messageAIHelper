@@ -33,6 +33,13 @@
             android:layout_marginTop="2dp"
             android:textAppearance="?attr/textAppearanceBodySmall" />
 
+        <TextView
+            android:id="@+id/scheduleItemDueRaw"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:visibility="gone" />
+
         <com.google.android.material.chip.Chip
             android:id="@+id/scheduleItemInferred"
             android:layout_width="wrap_content"

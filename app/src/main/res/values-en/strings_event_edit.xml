@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="event_edit_new">New event</string>
+    <string name="event_edit_existing">Edit event</string>
+    <string name="event_edit_title">Event name</string>
+    <string name="event_edit_start_none">Start: not set</string>
+    <string name="event_edit_end_none">End: not set</string>
+    <string name="event_edit_start_value">Start: %1$s</string>
+    <string name="event_edit_end_value">End: %1$s</string>
+    <string name="event_edit_clear_date">Clear date and time</string>
+    <string name="event_edit_save">Save</string>
+    <string name="event_edit_close">Back</string>
+    <string name="event_edit_summary">%1$s · %2$d items</string>
+    <string name="event_edit_active">Active</string>
+    <string name="event_edit_archived">Archived</string>
+    <string name="event_edit_archive">Archive</string>
+    <string name="event_edit_unarchive">Unarchive</string>
+    <string name="event_edit_move_in">Move items into this event</string>
+    <string name="event_edit_move_out">Move items to Uncategorized</string>
+    <string name="event_edit_apply_move">Move selected items</string>
+    <string name="event_edit_no_candidates">No items available to move.</string>
+    <string name="event_edit_candidate">%1$s (%2$s)</string>
+    <string name="event_edit_uncategorized">Uncategorized</string>
+    <string name="event_edit_error_unavailable">This event no longer exists.</string>
+    <string name="event_edit_error_load">Could not load the event or its items.</string>
+    <string name="event_edit_error_title">Enter an event name.</string>
+    <string name="event_edit_error_range">The end must not be before the start.</string>
+    <string name="event_edit_error_save">Could not save. Try again.</string>
+    <string name="event_edit_error_move">No items were moved. Check your selection and try again.</string>
+    <string name="event_edit_error_status">Could not change the archive status. Try again.</string>
+    <string name="event_edit_reminder_warning">The event was updated, but some reminders could not be rescheduled.</string>
+</resources>

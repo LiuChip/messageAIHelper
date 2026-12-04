@@ -18,11 +18,14 @@ import android.widget.EditText
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.Switch
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 「更多设置」页面。
@@ -32,7 +35,7 @@ import androidx.core.content.ContextCompat
  * 2. 定时开关
  * 3. Webhook 端口配置
  * 4. 语言切换
- * 5. 存储位置管理 + 数据备份（导出/导入 ZIP）
+ * 5. 数据备份（导出/导入 ZIP）
  * 6. 日志查看入口
  *
  * 未保存更改保护：
@@ -57,8 +60,6 @@ class SettingsActivity : BaseActivity() {
     private lateinit var switchWebhook: Switch
     private lateinit var etWebhookPort: EditText
     private lateinit var etWebhookToken: EditText
-    private lateinit var tvStorageStatus: TextView
-    private lateinit var btnGrantStorage: Button
 
     /** 优化设置弹窗中的「前台服务保活」开关（供权限回调回滚用，弹窗关闭后置空） */
     private var dialogKeepAliveSwitch: Switch? = null
@@ -89,33 +90,14 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
-    /** 请求"所有文件访问权限"（Android 11+）或 WRITE_EXTERNAL_STORAGE（旧版） */
-    private val storagePermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        updateStorageStatus()
-    }
-
-    private val legacyStoragePermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            Toast.makeText(this, getString(R.string.storage_granted_toast), Toast.LENGTH_SHORT).show()
-        }
-        updateStorageStatus()
-    }
-
     /** 导出数据的文件选择器 */
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val ok = DataExporter.export(this, uri)
-        Toast.makeText(
-            this,
-            getString(if (ok) R.string.backup_export_success else R.string.backup_export_fail),
-            Toast.LENGTH_SHORT
-        ).show()
+        runBackupAction(R.string.backup_export_success, R.string.backup_export_fail) { context ->
+            DataExporter.export(context, uri)
+        }
     }
 
     /** 导入数据的文件选择器 */
@@ -123,12 +105,40 @@ class SettingsActivity : BaseActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val ok = DataImporter.import(this, uri)
-        Toast.makeText(
-            this,
-            getString(if (ok) R.string.backup_import_success else R.string.backup_import_fail),
-            Toast.LENGTH_LONG
-        ).show()
+        AlertDialog.Builder(this)
+            .setMessage(R.string.backup_replace_confirmation)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.settings_import) { _, _ ->
+                runBackupAction(R.string.backup_import_success, R.string.backup_import_fail) { context ->
+                    DataImporter.restoreSqliteBackup(context, uri)
+                }
+            }
+            .show()
+    }
+
+    private val legacyMemosLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runBackupAction(R.string.backup_legacy_memos_success, R.string.backup_legacy_memos_failure) { context ->
+            DataImporter.importLegacyMemos(context, uri)
+        }
+    }
+
+    private fun runBackupAction(success: Int, failure: Int, action: (Context) -> Boolean) {
+        val buttons = listOf(R.id.btnExportData, R.id.btnImportData, R.id.btnImportLegacyMemos)
+            .map { findViewById<Button>(it) }
+        val context = applicationContext
+        buttons.forEach { it.isEnabled = false }
+        lifecycleScope.launch {
+            try {
+                val ok = withContext(Dispatchers.IO) { action(context) }
+                Toast.makeText(context, if (ok) success else failure, Toast.LENGTH_LONG).show()
+                if (ok && success == R.string.backup_import_success) recreate()
+            } finally {
+                buttons.forEach { it.isEnabled = true }
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -146,8 +156,6 @@ class SettingsActivity : BaseActivity() {
         switchWebhook = findViewById(R.id.switchWebhook)
         etWebhookToken = findViewById(R.id.etWebhookToken)
         val btnSaveSettings = findViewById<Button>(R.id.btnSaveSettings)
-        tvStorageStatus = findViewById(R.id.tvStorageStatus)
-        btnGrantStorage = findViewById(R.id.btnGrantStorage)
 
         // ---------- 2. 加载已有配置 ----------
         switchSchedule.isChecked = prefs.getBoolean("schedule_enabled", false)
@@ -167,18 +175,15 @@ class SettingsActivity : BaseActivity() {
         // ---------- 4. 语言切换 ----------
         setupLanguageRadio()
 
-        // ---------- 5. 存储位置管理 ----------
-        updateStorageStatus()
-        btnGrantStorage.setOnClickListener {
-            requestStoragePermission()
-        }
-
         // ---------- 6. 导出 / 导入 ----------
         findViewById<Button>(R.id.btnExportData).setOnClickListener {
             exportLauncher.launch(DataExporter.suggestFileName())
         }
         findViewById<Button>(R.id.btnImportData).setOnClickListener {
-            importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+        }
+        findViewById<Button>(R.id.btnImportLegacyMemos).setOnClickListener {
+            legacyMemosLauncher.launch(arrayOf("text/plain", "application/zip", "application/octet-stream"))
         }
 
         // ---------- 7. 保存所有设置 ----------
@@ -204,45 +209,6 @@ class SettingsActivity : BaseActivity() {
                 }
             }
         })
-    }
-
-    // ==================== 存储位置管理 ====================
-
-    /** 刷新存储位置的 UI 状态 */
-    private fun updateStorageStatus() {
-        val usingExternal = StorageHelper.isUsingExternalStorage(this)
-        if (usingExternal) {
-            tvStorageStatus.text = getString(R.string.storage_external_ok)
-            tvStorageStatus.setTextColor(Color.parseColor("#00C853"))
-            btnGrantStorage.visibility = Button.GONE
-        } else {
-            tvStorageStatus.text = getString(R.string.storage_private_warn)
-            tvStorageStatus.setTextColor(Color.parseColor("#D32F2F"))
-            btnGrantStorage.visibility = Button.VISIBLE
-        }
-    }
-
-    /**
-     * 申请存储权限。
-     *
-     * Android 11+：跳转到"所有文件访问权限"系统设置页
-     * Android 10 及以下：弹出 WRITE_EXTERNAL_STORAGE 运行时权限对话框
-     */
-    private fun requestStoragePermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                    data = Uri.parse("package:$packageName")
-                }
-                storagePermissionLauncher.launch(intent)
-            } catch (e: Exception) {
-                // 某些 ROM 不支持 app-specific 的入口，降级到全局入口
-                val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                storagePermissionLauncher.launch(intent)
-            }
-        } else {
-            legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        }
     }
 
     // ==================== 语言切换 ====================
