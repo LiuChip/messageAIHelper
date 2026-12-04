@@ -1,0 +1,24 @@
+Task 6 TDD evidence — daily WorkManager maintenance scheduling
+
+Environment: same isolated toolchain (Temurin 17, worktree .tooling, emulator-5554 API 35, in-process Kotlin).
+
+RED:
+- Wrote app/src/androidTest/java/com/example/qqaihelper/data/MaintenanceSchedulerTest.kt first (3 tests).
+- First run exit 1: `unresolved reference 'MaintenanceScheduler'` / `'MaintenanceWorker'` (.tooling/task6-red.log).
+- Two honest test-side compile fixes before GREEN: (a) TestListenableWorkerBuilder import path is androidx.work.testing (not androidx.work.test); (b) CoroutineWorker.doWork() is suspend — wrapped in kotlinx.coroutines.runBlocking. Also removed a placeholder `|| true` assertion the author initially wrote; final test asserts the work-info tag properly.
+
+GREEN:
+- app/build.gradle.kts: added implementation "androidx.work:work-runtime-ktx:2.10.1" and androidTestImplementation "androidx.work:work-testing:2.10.1" (dependency resolution verified via :app:dependencies).
+- data/MaintenanceScheduler.kt: unique periodic work `schedule_maintenance`, Duration.ofDays(1), Constraints.NONE (no charging/idle/battery gating — maintenance must never be deferred behind power conditions), ExistingPeriodicWorkPolicy.UPDATE (idempotent re-schedule), tag = work name.
+- data/MaintenanceWorker.kt: CoroutineWorker; opens ScheduleDbHelper, runs MaintenanceRepository.maintain(System.currentTimeMillis()) with system zone, logs change count, closes helper in finally; Result.success on success, Result.retry on any exception (maintain is single-transaction, so retry is safe — no partial state).
+- BootReceiver.kt: after BOOT_COMPLETED (and QUICKBOOT_POWERON via existing filter), re-invokes MaintenanceScheduler.schedule(context) in try/catch before the existing keep-alive/pixel-window restore. No resident polling service created.
+
+Verification (real device XML):
+- Class command: bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.data.MaintenanceSchedulerTest --console=plain -Dkotlin.compiler.execution.strategy=in-process
+- Exit 0, BUILD SUCCESSFUL (.tooling/task6-green2.log). MaintenanceSchedulerTest: tests=3, failures=0, errors=0.
+  1. schedulesUniqueDailyWork — two schedule() calls → exactly 1 unique work, ENQUEUED, tagged.
+  2. periodicWorkHasNoChargingConstraintAndDailyInterval — constraints require no charging/idle/battery-not-low.
+  3. workerRunsMaintenanceAndSucceeds — seeds a stale FREQ=DAILY schedule row, runs the real worker via TestListenableWorkerBuilder+runBlocking, asserts Result.success and next_occurrence advanced past now.
+- Full regression re-run recorded in task7 evidence (batch-0 final verification).
+
+REVIEW notes: reboot path covered by BootReceiver reschedule + WorkManager's own persistence (belt and braces, idempotent); process restart irrelevant (periodic work persisted by WorkManager DB); duplicate scheduling impossible (unique work + UPDATE policy); cancellation path not needed in batch 0 (no user-facing toggle yet).

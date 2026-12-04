@@ -238,30 +238,13 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showAppSelectionDialog() {
-        val pm = packageManager
-        val installedApps = pm.getInstalledApplications(0)
-            .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && it.packageName != packageName }
-            .sortedBy { it.loadLabel(pm).toString() }
-
-        val savedString = prefs.getString("monitored_packages", "") ?: ""
-        val savedPackages = savedString.split(",").filter { it.isNotEmpty() }.toMutableSet()
-
-        val appNames = installedApps.map { it.loadLabel(pm).toString() }.toTypedArray()
-        val appPackages = installedApps.map { it.packageName }.toTypedArray()
-        val checkedItems = installedApps.map { savedPackages.contains(it.packageName) }.toBooleanArray()
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.dialog_select_apps_title)
-            .setMultiChoiceItems(appNames, checkedItems) { _, which, isChecked ->
-                if (isChecked) savedPackages.add(appPackages[which])
-                else savedPackages.remove(appPackages[which])
+        com.example.qqaihelper.ui.AppPickerDialog(
+            this,
+            mode = com.example.qqaihelper.ui.AppPickerDialog.Mode.MONITOR_SELECTION,
+            onSaved = { count ->
+                tvStatus.text = getString(R.string.dialog_select_apps_saved, count)
             }
-            .setPositiveButton(R.string.dialog_save) { _, _ ->
-                prefs.edit().putString("monitored_packages", savedPackages.joinToString(",")).apply()
-                tvStatus.text = getString(R.string.dialog_select_apps_saved, savedPackages.size)
-            }
-            .setNegativeButton(R.string.dialog_cancel, null)
-            .show()
+        ).show()
     }
 
     private fun showFilterRulesDialog() {
@@ -284,16 +267,22 @@ class MainActivity : BaseActivity() {
             }
         }.sortedBy { it.first }
 
-        val appNames = appList.map { it.first }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.dialog_filter_rules_title)
-            .setItems(appNames) { _, which ->
-                val (appName, packageName) = appList[which]
-                showRuleEditorDialog(appName, packageName)
-            }
-            .setNegativeButton(R.string.dialog_cancel, null)
-            .show()
+        // 用 AppPickerDialog 的 FILTER_RULE_CANDIDATES 模式展示两行（label + package）
+        val dialog = com.example.qqaihelper.ui.AppPickerDialog(
+            this,
+            mode = com.example.qqaihelper.ui.AppPickerDialog.Mode.FILTER_RULE_CANDIDATES
+        )
+        dialog.show()
+        // 行点击（勾选）触发规则编辑器
+        val recycler = dialog.findViewById<androidx.recyclerview.widget.RecyclerView>(
+            com.example.qqaihelper.R.id.rvAppList
+        )
+        val adapter = recycler?.adapter as? com.example.qqaihelper.ui.AppPickerAdapter
+        adapter?.onCheckedChange = { pkg, _ ->
+            val appName = appList.firstOrNull { it.second == pkg }?.first ?: pkg
+            dialog.dismiss()
+            showRuleEditorDialog(appName, pkg)
+        }
     }
 
     private fun showRuleEditorDialog(appName: String, packageName: String) {

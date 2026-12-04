@@ -1,0 +1,33 @@
+Task 1 test harness evidence
+
+Initial baseline (before harness edits):
+- `bash ./gradlew :app:testDebugUnitTest --console=plain`: exit 0, BUILD SUCCESSFUL in 1m 53s, 39 actionable tasks. Existing tests: AiReplyParserTest, MemoParserTest, MessageFilterTest, ScheduleWindowTest.
+- `bash ./gradlew :app:assembleDebug --console=plain -Dkotlin.compiler.execution.strategy=in-process`: exit 0; app/build/outputs/apk/debug/app-debug.apk created.
+
+RED (actual pre-edit dependency/source evidence):
+- `bash ./gradlew :app:dependencies --configuration debugUnitTestRuntimeClasspath --console=plain -Dkotlin.compiler.execution.strategy=in-process`: exit 0, BUILD SUCCESSFUL in 1s; full output captured at .tooling/task1-red-dependencies.log (348 lines).
+- The runtime classpath contained junit:junit:4.13.2 but no org.robolectric:robolectric:4.16.1 or androidx.test:core-ktx:1.6.1 (zero matches for either artifact across the output). Original app/build.gradle.kts also had no testOptions. This is dependency absence evidence, not an invented test failure.
+
+GREEN changes:
+- app/build.gradle.kts adds `testOptions { unitTests.isIncludeAndroidResources = true }`.
+- Adds `testImplementation("org.robolectric:robolectric:4.16.1")` and `testImplementation("androidx.test:core-ktx:1.6.1")`.
+- gradle/libs.versions.toml unchanged. JUnit4, minSdk 26 and all production dependencies retained; no production Kotlin changed.
+
+GREEN dependency resolution:
+- Same dependencies command after edits: exit 0, BUILD SUCCESSFUL in 6s; .tooling/task1-green-dependencies.log (440 lines).
+- Output line 14: `+--- org.robolectric:robolectric:4.16.1`; line 97: `+--- androidx.test:core-ktx:1.6.1`.
+
+Actual verification on 2026-11-29 (Temurin 17, isolated worktree SDK/Gradle home, in-process Kotlin compiler supplied to every Gradle command):
+- `bash ./gradlew :app:testDebugUnitTest --console=plain -Dkotlin.compiler.execution.strategy=in-process`: exit 0, BUILD SUCCESSFUL in 33s, 45 actionable tasks. Full log: .tooling/task1-unit-tests.log. XML results: AiReplyParserTest 16, MemoParserTest 22, MessageFilterTest 13, ScheduleWindowTest 8, ExampleUnitTest 1; total 60 tests, 0 failures/errors/skips.
+- `bash ./gradlew :app:assembleDebug --console=plain -Dkotlin.compiler.execution.strategy=in-process`: exit 0, BUILD SUCCESSFUL; full log: .tooling/task1-assemble.log. Verified APK: app/build/outputs/apk/debug/app-debug.apk.
+- `bash ./gradlew :app:lintDebug --console=plain -Dkotlin.compiler.execution.strategy=in-process`: exit 0, BUILD SUCCESSFUL in 40s; full log: .tooling/task1-lint.log. Reports: app/build/reports/lint-results-debug.html and .sarif. Existing lint findings were not changed by this harness-only task.
+- `bash ./gradlew :app:connectedDebugAndroidTest --console=plain -Dkotlin.compiler.execution.strategy=in-process`: exit 0, BUILD SUCCESSFUL in 14s; full log: .tooling/task1-connected.log. Device: emulator-5554, Android 15 / API 35, arm64-v8a. XML: ExampleInstrumentedTest.useAppContext, 1 test, 0 failures/errors/skips; app/build/outputs/androidTest-results/connected/debug/test-result-exit-code.txt contains 0.
+- Read-only device checks `.tooling/android-sdk/platform-tools/adb devices -l` and getprop all exited 0; evidence in .tooling/task1-device.log. Emulator was not stopped or started.
+
+Additional combined verification reported by lead (not duplicated):
+- `bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest --console=plain -Dkotlin.compiler.execution.strategy=in-process > .tooling/task-1-tests.log 2>&1`
+- Lead reported exit 0, BUILD SUCCESSFUL in 5s, 125 actionable tasks (2 executed, 123 up-to-date), on emulator API 35.
+
+Warnings/limits:
+- Kotlin first attempted a daemon during unit/connected compilation, encountered a sandbox FileSystemException under /Users/liuchip/Library/Application Support/kotlin/daemon, then logged `Using fallback strategy: Compile without Kotlin daemon`; both builds exited 0. No daemon was stopped.
+- No Robolectric/AGP incompatibility was observed in configuration, dependency resolution or builds. No new Robolectric test class exists in Task 1, so this does NOT claim Robolectric behavioral test execution; no androidTest fallback was needed.

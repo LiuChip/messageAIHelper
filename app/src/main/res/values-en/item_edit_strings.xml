@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="item_edit_heading">Edit item</string>
+    <string name="item_edit_title">Title</string>
+    <string name="item_edit_type">Type</string>
+    <string name="item_edit_schedule">Schedule</string>
+    <string name="item_edit_task">Task</string>
+    <string name="item_edit_memo">Memo</string>
+    <string name="item_edit_due">Due date and time</string>
+    <string name="item_edit_date">Choose date</string>
+    <string name="item_edit_time">Choose time</string>
+    <string name="item_edit_confirm_due">Time needs confirmation</string>
+    <string name="item_edit_confirm_heading">Confirm due date</string>
+    <string name="item_edit_due_source">Original timing: %1$s</string>
+    <string name="item_edit_today">Today</string>
+    <string name="item_edit_tomorrow">Tomorrow</string>
+    <string name="item_edit_week">This week</string>
+    <string name="item_edit_conflict">This item changed while you were editing. Reopen it to review the latest values.</string>
+    <string name="item_edit_recurrence_invalid">No recurrence can be scheduled from this due date. Choose a different date.</string>
+    <string name="item_edit_month">Within a month</string>
+    <string name="item_edit_six_months">Keep for six months</string>
+    <string name="item_edit_event">Event</string>
+    <string name="item_edit_uncategorized">Uncategorized</string>
+    <string name="item_edit_content">Content</string>
+    <string name="item_edit_save">Save</string>
+    <string name="item_edit_close">Cancel</string>
+    <string name="item_edit_loading">Loading item…</string>
+    <string name="item_edit_saving">Saving…</string>
+    <string name="item_edit_unavailable">This item no longer exists or cannot be edited.</string>
+    <string name="item_edit_load_failed">Could not load the item. Please open it again.</string>
+    <string name="item_edit_title_required">Enter a title.</string>
+    <string name="item_edit_due_required">Choose a valid due date and time.</string>
+    <string name="item_edit_event_invalid">The selected event is unavailable. Choose another event or Uncategorized.</string>
+    <string name="item_edit_save_failed">Could not save the item. Please try again.</string>
+    <string name="item_edit_reminder_failed">Item saved, but its system reminder could not be updated.</string>
+</resources>

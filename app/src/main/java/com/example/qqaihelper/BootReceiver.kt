@@ -24,6 +24,27 @@ class BootReceiver : BroadcastReceiver() {
         AppLogger.init(context)
         val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
 
+        // 0. 重新调度每日数据库维护（幂等；WorkManager 自身也会恢复周期任务，
+        //    这里显式重排确保开机后维护不缺席）。
+        try {
+            com.example.qqaihelper.data.MaintenanceScheduler.schedule(context)
+            AppLogger.d("✅ 开机自启：每日维护任务已重新调度")
+        } catch (e: Exception) {
+            AppLogger.e("开机重排每日维护失败: ${e.message}")
+        }
+
+        // 0b. 开机后按数据库现状重建未来任务提醒（旧提醒不跨重启保留）。
+        try {
+            val graph = HomeActivity.graphFor(context)
+            val scheduler = com.example.qqaihelper.reminder.ReminderScheduler(context)
+            graph.items.queryEffective(System.currentTimeMillis())
+                .filter { it.type == com.example.qqaihelper.data.ItemType.TASK }
+                .forEach(scheduler::sync)
+            AppLogger.d("✅ 开机自启：未来任务提醒已重建")
+        } catch (e: Exception) {
+            AppLogger.e("开机重建任务提醒失败: ${e.message}")
+        }
+
         // 1. 恢复前台服务
         if (prefs.getBoolean("keep_alive_enabled", false)) {
             try {

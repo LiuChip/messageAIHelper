@@ -1,0 +1,40 @@
+任务 11 审查加固（task-11-quality-review 落实）
+====================================================================
+
+时间：2026-11-29 14:19（本地）；基线 d81fb55（审查意见落实前的 HEAD）。
+
+## 审查发现 → 修复映射
+
+1. I-1 形似 ISO 但日历非法的串（如 2027-02-30T08:00:00.000Z）会让
+   DateTimeParseException 逃出 apply，或被 SMART 解析静默滚到别的时刻：
+   → explicitEpoch 增加往返校验 ScheduleTime.iso(epoch)==candidate；
+     解析异常与复原不一致都按「未解析」回退 now+180 天推断，原词留 due_raw。
+2. M-1 确定提议会撞上既有条目的 180 天推断占位（假时间触发假冲突）：
+   → ConflictDetector.findConflict 过滤 due_inferred=1 的既有条目。
+3. M-2 合法 update 跳过了跨事件冲突检测：
+   → update 分支对快照剔除目标事件自身条目后做 conflictOf；容器内重合
+     仍属正常补充不拦截（对照用例 updateIgnoringOwnEventItemsConflicts）。
+4. minor target!!/空串守卫：requireNotNull 带消息；title/content/dueRaw
+   空白视同 null（走原文兜底或存 null，不留空标题行、不冒充有原词）。
+
+## 新增测试（6 个，全部先与修复一起写就后验证）
+
+- calendarInvalidIsoLikeFallsBackToInferred
+- inferredExistingItemDoesNotConflictWithRealSchedule
+- updateConflictsWithOtherEventItems（初版断言 assertNull(draftId) 方向写反，
+  首跑真实失败 expected null but was 1 → 改为 assertNotNull，视为 RED 证据）
+- updateIgnoringOwnEventItemsConflicts
+- blankTitleFallsBackToRawContent
+- blankContentAndDueRawStoredAsNull
+
+## GREEN 证据
+
+- 单套：DecisionApplierTest tests=22 failures=0（16 原用例 + 6 新增）
+  （app/build/outputs/androidTest-results/connected/debug/TEST-schedule_test*.xml）
+- 全量 connected：tests=70 failures=0 errors=0 skipped=0
+- 全量 JVM：1+10+11+13+16+22+27+7+8=115 tests failures=0（9 个 XML 全绿）
+
+## 备注
+
+- 审查中的「SMART 静默滚动」判断经实测确认：2027-02-30 不抛异常而解析为
+  2027-02-28（SMART resolver 行为），仅靠 catch 无法防住——所以用往返校验。

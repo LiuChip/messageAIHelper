@@ -354,55 +354,6 @@
                 </LinearLayout>
             </androidx.cardview.widget.CardView>
 
-            <!-- 存储位置卡片 -->
-            <androidx.cardview.widget.CardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                app:cardBackgroundColor="#FFFFFF"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="4dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="20dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/settings_card_storage"
-                        android:textSize="16sp"
-                        android:textStyle="bold"
-                        android:textColor="#1976D2"
-                        android:layout_marginBottom="8dp"/>
-
-                    <TextView
-                        android:id="@+id/tvStorageStatus"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/storage_private_warn"
-                        android:textSize="13sp"
-                        android:textColor="#757575"
-                        android:lineSpacingExtra="4dp"
-                        android:layout_marginBottom="12dp"/>
-
-                    <Button
-                        android:id="@+id/btnGrantStorage"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:minHeight="48dp"
-                        android:text="@string/storage_grant"
-                        android:textColor="#FFFFFF"
-                        android:textSize="14sp"
-                        android:textStyle="bold"
-                        android:textAllCaps="false"
-                        android:background="@drawable/btn_secondary_selector" />
-
-                </LinearLayout>
-            </androidx.cardview.widget.CardView>
-
             <!-- 数据备份卡片 -->
             <androidx.cardview.widget.CardView
                 android:layout_width="match_parent"
@@ -460,6 +411,15 @@
                         android:textStyle="bold"
                         android:textAllCaps="false"
                         android:background="@drawable/btn_secondary_selector" />
+
+                    <Button
+                        android:id="@+id/btnImportLegacyMemos"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/settings_import_legacy_memos"
+                        android:textAllCaps="false" />
 
                 </LinearLayout>
             </androidx.cardview.widget.CardView>

@@ -45,6 +45,14 @@ object StorageHelper {
     fun getExternalBaseDir(): File =
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), FOLDER_NAME)
 
+    /**
+     * 旧备忘录迁移的只读候选路径；不检查权限、不复制文件，也不选择新的写入位置。
+     */
+    fun getLegacyMemoCandidates(context: Context): List<File> = listOf(
+        File(getExternalBaseDir(), MEMO_FILE_NAME),
+        File(context.filesDir, MEMO_FILE_NAME)
+    ).distinctBy { it.absolutePath }
+
     /** 当前是否使用外部存储（用于 UI 提示） */
     fun isUsingExternalStorage(context: Context): Boolean = hasExternalStorageAccess(context)
 

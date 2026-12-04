@@ -2,11 +2,42 @@
 <resources>
     <string name="app_name">messageAIHelper</string>
 
-    <!-- ================ 主页 ================ -->
-    <string name="home_title">messageAIHelper</string>
-    <string name="home_memo">备忘录</string>
-    <string name="home_log">运行日志</string>
-    <string name="home_settings_cd">设置</string>
+    <!-- ================ 四栏导航（任务 8） ================ -->
+    <string name="tab_schedule">日程</string>
+    <string name="tab_input">录入</string>
+    <string name="tab_tools">工具</string>
+    <string name="tab_settings">设置</string>
+    <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>
+    <string name="schedule_search_hint">搜索标题、内容或来源</string>
+    <string name="schedule_create_event">新建事件</string>
+    <string name="schedule_search_dates">日期范围</string>
+    <string name="schedule_search_clear_dates">清除日期</string>
+    <string name="schedule_search_empty">没有匹配的条目</string>
+    <string name="schedule_organize_batch3">整理（批3可用）</string>
+    <string name="schedule_empty">暂无日程</string>
+    <string name="schedule_today_audit">今日新增 %1$d 条 · 忽略 %2$d 条 · 修改 %3$d 条</string>
+    <string name="schedule_today_audit_zero">今日新增 0 条 · 忽略 0 条 · 修改 0 条</string>
+    <string name="schedule_uncategorized">未归类</string>
+    <string name="schedule_event_active">进行中</string>
+    <string name="schedule_event_archived">已归档</string>
+    <string name="schedule_event_summary">%1$d 个日程 · %2$d 个任务（已完成 %3$d）</string>
+    <string name="schedule_type_schedule">日程</string>
+    <string name="schedule_type_task">任务</string>
+    <string name="schedule_type_memo">备忘</string>
+    <string name="schedule_due_inferred">时间待确认</string>
+    <string name="schedule_task_done">任务完成</string>
+    <string name="schedule_undo_ai">撤销AI</string>
+    <string name="schedule_undo_ai_done">已撤销 %1$d 条 AI 创建的条目</string>
+    <string name="schedule_undo_ai_none">没有可撤销的 AI 条目</string>
+    <string name="reminder_inexact_title">提醒可能不精准</string>
+    <string name="reminder_inexact_message">未获精确闹钟权限，此提醒将使用系统允许的近似时间，可能延后。</string>
+    <string name="input_placeholder">录入页（占位）—— 批 1 任务 12 接入文字录入与统一分析</string>
+    <string name="tools_placeholder">工具页（占位）—— 批 5 任务 35 接入 Python 工具目录</string>
+    <string name="settings_placeholder">设置页（占位）—— 后续批次接入规则/画像/备份</string>
+    <string name="legacy_entry_config_center">旧配置中心</string>
+    <string name="legacy_entry_more_settings">更多设置（旧）</string>
+    <string name="legacy_entry_ai_options">AI 与日程设置（旧）</string>
+    <string name="legacy_entry_log_viewer">运行日志（旧）</string>
 
     <!-- ================ 配置中心 ================ -->
     <string name="config_title">配置中心</string>
@@ -75,7 +106,11 @@
 
     <!-- 数据备份 -->
     <string name="settings_card_backup">💾 数据备份</string>
-    <string name="settings_backup_desc">将备忘录和用户配置导出为 ZIP 文件；或从 ZIP 文件恢复。建议定期备份。</string>
+    <string name="settings_backup_desc">将日程、备忘和部分设置导出为 ZIP 文件，或从备份恢复。备份不包含 API 密钥。</string>
+    <string name="backup_replace_confirmation">恢复备份将替换当前的日程、备忘和备份中包含的设置。确定恢复吗？</string>
+    <string name="settings_import_legacy_memos">导入旧备忘</string>
+    <string name="backup_legacy_memos_success">旧备忘导入完成</string>
+    <string name="backup_legacy_memos_failure">无法读取旧备忘。请选择 memo_list.txt 或含有备忘的旧版 ZIP。</string>
     <string name="settings_export">📤 导出数据</string>
     <string name="settings_import">📥 导入数据</string>
     <string name="backup_export_success">✅ 导出成功</string>
@@ -190,6 +225,8 @@
     <string name="local_prompt_msg">本应用支持离线本地推理：在「AI 与日程设置」中导入本地模型插件（.zip），即可在手机上直接运行小模型，无需联网、不消耗 API 额度。\n\n是否现在前往配置？</string>
     <string name="local_prompt_go">前往设置</string>
     <string name="local_prompt_later">以后再说</string>
+
+    <string name="reminder_inexact_persistent">部分提醒使用系统近似闹钟，可能无法准点；可授予精确闹钟权限以改善。</string>
 
     <!-- ================ 备忘录 ================ -->
     <string name="memo_title">备忘录</string>

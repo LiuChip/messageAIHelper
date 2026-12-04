@@ -75,6 +75,10 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -86,9 +90,18 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     // 本地模型插件（MNN 推理 + 模型资源 + 本地 OpenAI 兼容服务）
     implementation(project(":localllm"))
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    // 任务 9：OpenAiCompatibleClient 的 JVM 传输测试（无真网），版本与 OkHttp 4.12.0 对齐。
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation("androidx.work:work-testing:2.10.1")
+    // WorkManager 的 ListenableFuture 在设备上由 concurrent-futures 提供；
+    // instrumented 测试直接调用 .get() 需要该类在测试编译类路径上。
+    androidTestImplementation("androidx.concurrent:concurrent-futures:1.1.0")
 }
