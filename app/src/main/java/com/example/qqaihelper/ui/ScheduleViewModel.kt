@@ -14,13 +14,18 @@ import com.example.qqaihelper.reminder.ReminderScheduler
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ScheduleUiState(
     val events: List<EventGroup> = emptyList(),
     val todayAudit: TodayAudit = TodayAudit(),
     val isEmpty: Boolean = true,
     val searchQuery: String = "",
+    val searchResults: List<Item>? = null,
+    val hasDateFilter: Boolean = false,
     internal val loaded: Boolean = false
 )
 
@@ -51,45 +56,62 @@ class ScheduleViewModel(
     private val _undoEvent = MutableLiveData<UndoEvent?>()
     val undoEvent: LiveData<UndoEvent?> = _undoEvent
 
-    fun loadSchedule() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val now = graph.clock.now()
-            val items = graph.items.queryEffective(now)
-            val query = _uiState.value?.searchQuery.orEmpty()
-            val groups = graph.events.listWithSummary().map { summary ->
-                val event = graph.events.get(summary.id)
-                group(
-                    event = event,
-                    items = items.filter { it.eventId == summary.id },
-                    scheduleCount = summary.scheduleCount,
-                    taskCount = summary.taskCount,
-                    taskDoneCount = summary.taskDone
+    private var readJob: Job? = null
+    private var query = ""
+    private var from: Long? = null
+    private var until: Long? = null
+
+    fun loadSchedule() = reload(debounce = false)
+
+    fun search(text: String) {
+        query = text
+        reload(debounce = true)
+    }
+
+    fun filterDates(start: Long?, endExclusive: Long?) {
+        from = start
+        until = endExclusive
+        reload(debounce = false)
+    }
+
+    private fun reload(debounce: Boolean) {
+        readJob?.cancel()
+        val text = query
+        val start = from
+        val end = until
+        readJob = viewModelScope.launch {
+            if (debounce) delay(300)
+            _uiState.value = withContext(Dispatchers.IO) {
+                val now = graph.clock.now()
+                val searching = text.isNotBlank() || start != null || end != null
+                val results = if (searching) graph.items.search(text, start, end) else null
+                val groups = if (searching) emptyList() else loadGroups(now)
+                ScheduleUiState(
+                    events = groups,
+                    todayAudit = loadTodayAudit(now),
+                    isEmpty = results?.isEmpty() ?: groups.all { it.items.isEmpty() },
+                    searchQuery = text,
+                    searchResults = results,
+                    hasDateFilter = start != null || end != null,
+                    loaded = true
                 )
-            }.toMutableList()
-            val uncategorized = items.filter { it.eventId == null }
-            if (uncategorized.isNotEmpty()) {
-                groups += group(event = null, items = uncategorized)
             }
-            publish(groups, loadTodayAudit(now), query)
         }
     }
 
-    fun search(query: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val now = graph.clock.now()
-            val items = graph.items.queryEffective(now)
-            val groups = graph.events.listWithSummary().map { summary ->
-                group(
+    private fun loadGroups(now: Long): List<EventGroup> {
+        val itemsByEvent = graph.items.queryEffective(now).groupBy { it.eventId }
+        return buildList {
+            graph.events.listWithSummary().forEach { summary ->
+                add(group(
                     event = graph.events.get(summary.id),
-                    items = items.filter { it.eventId == summary.id },
+                    items = itemsByEvent[summary.id].orEmpty(),
                     scheduleCount = summary.scheduleCount,
                     taskCount = summary.taskCount,
                     taskDoneCount = summary.taskDone
-                )
-            }.toMutableList()
-            val uncategorized = items.filter { it.eventId == null }
-            if (uncategorized.isNotEmpty()) groups += group(event = null, items = uncategorized)
-            publish(groups, loadTodayAudit(now), query)
+                ))
+            }
+            itemsByEvent[null]?.let { add(group(event = null, items = it)) }
         }
     }
 
@@ -105,7 +127,7 @@ class ScheduleViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val undone = undoRepository?.undoLatestBatch() ?: 0
             _undoEvent.postValue(UndoEvent(undone))
-            loadSchedule()
+            withContext(Dispatchers.Main) { loadSchedule() }
         }
     }
 
@@ -127,25 +149,6 @@ class ScheduleViewModel(
         taskCount = taskCount ?: items.count { it.type == ItemType.TASK },
         taskDoneCount = taskDoneCount ?: items.count { it.type == ItemType.TASK && it.done }
     )
-
-    private fun publish(groups: List<EventGroup>, audit: TodayAudit, query: String) {
-        val visibleGroups = if (query.isBlank()) groups else groups.mapNotNull { group ->
-            val items = group.items.filter { item ->
-                item.title.contains(query, ignoreCase = true) ||
-                    item.content?.contains(query, ignoreCase = true) == true
-            }
-            if (items.isEmpty()) null else group.copy(items = items)
-        }
-        _uiState.postValue(
-            ScheduleUiState(
-                events = visibleGroups,
-                todayAudit = audit,
-                isEmpty = visibleGroups.all { it.items.isEmpty() },
-                searchQuery = query,
-                loaded = true
-            )
-        )
-    }
 
     private fun loadTodayAudit(now: Long): TodayAudit {
         val zone = ZoneId.systemDefault()

@@ -145,18 +145,66 @@ class ScheduleViewModelTest {
     }
 
     @Test
-    fun searchQueryFiltersItemsAndEmptyGroups() {
+    fun searchQueryReturnsFlatMatches() {
         val eventId = graph.events.create(event("Trip"), NOW)
         graph.items.create(item("Train ticket", eventId), NOW)
         graph.items.create(item("Hotel", eventId), NOW)
         graph.items.create(item("Grocery", null), NOW)
 
         viewModel.search("hotel")
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
 
         val state = awaitState()
         assertEquals("hotel", state.searchQuery)
-        assertEquals(listOf("Hotel"), state.events.single().items.map { it.title })
+        assertEquals(listOf("Hotel"), state.searchResults?.map { it.title })
         assertEquals(false, state.isEmpty)
+    }
+
+    @Test
+    fun searchFindsHistoricalItemsBySourceAndTreatsWildcardsLiterally() {
+        val match = graph.items.create(item("旧备忘", null).copy(
+            due = ScheduleTime.iso(NOW - 1), sourceSender = "项目组_甲%"
+        ), NOW)
+        graph.items.create(item("其他记录", null).copy(sourceSender = "项目组X甲Y"), NOW)
+        val deleted = graph.items.create(item("已删", null).copy(sourceApp = "项目组_甲%"), NOW)
+        graph.items.softDelete(deleted, NOW)
+
+        viewModel.search("项目组_甲%")
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+
+        assertEquals(listOf(match), awaitState().searchResults?.map { it.id })
+    }
+
+    @Test
+    fun dateFilterUsesInclusiveStartAndExclusiveEnd() {
+        val end = FUTURE + TimeUnit.DAYS.toMillis(1)
+        graph.items.create(item("Before", null).copy(due = ScheduleTime.iso(FUTURE - 1)), NOW)
+        graph.items.create(item("End", null).copy(due = ScheduleTime.iso(end)), NOW)
+        graph.items.create(item("Last instant", null).copy(due = ScheduleTime.iso(end - 1)), NOW)
+        graph.items.create(item("Start", null), NOW)
+
+        viewModel.filterDates(FUTURE, end)
+        val results = awaitState()
+        assertEquals(true, results.hasDateFilter)
+        assertEquals(listOf("Start", "Last instant"), results.searchResults?.map { it.title })
+
+        viewModel.filterDates(null, null)
+        awaitCondition { viewModel.uiState.value?.let { it.loaded && it.searchResults == null } == true }
+    }
+
+    @Test
+    fun latestSearchReplacesPendingQuery() {
+        graph.items.create(item("First", null), NOW)
+        graph.items.create(item("Second", null), NOW)
+
+        viewModel.search("first")
+        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+        viewModel.search("second")
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertEquals(false, viewModel.uiState.value?.loaded)
+        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+
+        assertEquals(listOf("Second"), awaitState().searchResults?.map { it.title })
     }
 
     @Test

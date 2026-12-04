@@ -51,6 +51,31 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
         }
     }
 
+    /** Search visible history by text and optional half-open due range. */
+    fun search(text: String, from: Long? = null, until: Long? = null): List<Item> {
+        val conditions = mutableListOf("deleted_at IS NULL", "merged_into IS NULL")
+        val args = mutableListOf<String>()
+        val query = text.trim()
+        if (query.isNotEmpty()) {
+            val pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            val fields = listOf("title", "content", "source_app", "source_sender")
+            conditions += fields.joinToString(" OR ", "(", ")") { "$it LIKE ? ESCAPE '\\'" }
+            fields.forEach { args += pattern }
+        }
+        if (from != null) {
+            conditions += "due >= ?"
+            args += ScheduleTime.iso(from)
+        }
+        if (until != null) {
+            conditions += "due < ?"
+            args += ScheduleTime.iso(until)
+        }
+        val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY due, id"
+        return helper.readableDatabase.rawQuery(sql, args.toTypedArray()).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(mapItem(cursor)) }
+        }
+    }
+
     /** 按 id 读取单条（含软删/已合并行——物理行永不消失）；不存在返回 null。 */
     fun get(id: Long): Item? = load(helper.readableDatabase, id)
 

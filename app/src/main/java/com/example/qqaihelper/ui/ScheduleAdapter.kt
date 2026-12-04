@@ -85,7 +85,7 @@ class ScheduleAdapter(
     }
 }
 
-private class ScheduleItemAdapter(
+internal class ScheduleItemAdapter(
     private val onDoneChanged: (id: Long, done: Boolean) -> Unit
 ) : ListAdapter<Item, ScheduleItemAdapter.ItemViewHolder>(ItemDiff) {
 

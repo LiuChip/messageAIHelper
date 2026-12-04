@@ -45,6 +45,27 @@
             android:text="@string/schedule_organize_batch3" />
     </LinearLayout>
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleSearchDates"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/schedule_search_dates" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleSearchClearDates"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/schedule_search_clear_dates"
+            android:visibility="gone" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/reminderFallbackWarning"
         android:layout_width="match_parent"

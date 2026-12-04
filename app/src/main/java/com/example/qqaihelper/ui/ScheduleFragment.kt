@@ -19,8 +19,12 @@ import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.reminder.ReminderFallbackStore
 import com.example.qqaihelper.reminder.ReminderScheduler
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** Event-grouped effective schedule, with today's AI audit summary. */
 class ScheduleFragment : Fragment() {
@@ -44,14 +48,37 @@ class ScheduleFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         scheduleAdapter = ScheduleAdapter(viewModel::setDone)
-        view.findViewById<RecyclerView>(R.id.scheduleList).apply {
+        val resultsAdapter = ScheduleItemAdapter(viewModel::setDone)
+        val list = view.findViewById<RecyclerView>(R.id.scheduleList).apply {
             layoutManager = LinearLayoutManager(requireContext())
             adapter = scheduleAdapter
         }
         val empty = view.findViewById<TextView>(R.id.scheduleEmpty)
         val audit = view.findViewById<TextView>(R.id.todayAudit)
+        val clearDates = view.findViewById<MaterialButton>(R.id.scheduleSearchClearDates)
+        clearDates.setOnClickListener { viewModel.filterDates(null, null) }
+        view.findViewById<MaterialButton>(R.id.scheduleSearchDates).setOnClickListener {
+            MaterialDatePicker.Builder.dateRangePicker()
+                .setTitleText(R.string.schedule_search_dates)
+                .build().apply {
+                    addOnPositiveButtonClickListener { range ->
+                        val zone = ZoneId.systemDefault()
+                        val first = Instant.ofEpochMilli(range.first).atOffset(ZoneOffset.UTC).toLocalDate()
+                        val last = Instant.ofEpochMilli(range.second).atOffset(ZoneOffset.UTC).toLocalDate()
+                        viewModel.filterDates(
+                            first.atStartOfDay(zone).toInstant().toEpochMilli(),
+                            last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                        )
+                    }
+                }.show(childFragmentManager, "scheduleDateRange")
+        }
         viewModel.uiState.observe(viewLifecycleOwner) { state ->
-            scheduleAdapter.submitList(state.events)
+            val results = state.searchResults
+            val activeAdapter = if (results == null) scheduleAdapter else resultsAdapter
+            if (list.adapter !== activeAdapter) list.adapter = activeAdapter
+            if (results == null) scheduleAdapter.submitList(state.events) else resultsAdapter.submitList(results)
+            clearDates.visibility = if (state.hasDateFilter) View.VISIBLE else View.GONE
+            empty.setText(if (results == null) R.string.schedule_empty else R.string.schedule_search_empty)
             empty.visibility = if (state.isEmpty) View.VISIBLE else View.GONE
             audit.text = getString(
                 R.string.schedule_today_audit,

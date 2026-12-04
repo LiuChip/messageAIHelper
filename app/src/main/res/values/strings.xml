@@ -8,7 +8,10 @@
     <string name="tab_tools">工具</string>
     <string name="tab_settings">设置</string>
     <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>
-    <string name="schedule_search_hint">搜索日程</string>
+    <string name="schedule_search_hint">搜索标题、内容或来源</string>
+    <string name="schedule_search_dates">日期范围</string>
+    <string name="schedule_search_clear_dates">清除日期</string>
+    <string name="schedule_search_empty">没有匹配的条目</string>
     <string name="schedule_organize_batch3">整理（批3可用）</string>
     <string name="schedule_empty">暂无日程</string>
     <string name="schedule_today_audit">今日新增 %1$d 条 · 忽略 %2$d 条 · 修改 %3$d 条</string>
